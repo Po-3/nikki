@@ -120,7 +120,7 @@ header { background: #fff; padding-top: env(safe-area-inset-top); }
 .entry.new { animation: rise .25s ease-out; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 #timeline > .empty { flex: 1 0 auto; }
-.empty + .text { align-self: center; margin-bottom: 24px; background: #fff; }
+.empty ~ .text { align-self: center; margin-bottom: 12px; background: #fff; }
 .empty { display: grid; place-items: center; text-align: center; color: var(--sub); font-size: 15px; line-height: 1.9; }
 
 /* まとめ */
@@ -221,7 +221,15 @@ dialog::backdrop { background: rgb(40 35 28 / .35); }
 #month-grid .day { height: 50px; }
 #settings h3 { font-size: 14px; font-weight: 400; color: var(--sub); padding: 14px 4px 8px; }
 .backup { display: grid; gap: 10px; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
-.backup ol { padding-left: 1.6em; font-size: 13px; line-height: 1.8; }
+.backup form { display: grid; gap: 10px; }
+.backup label { display: grid; gap: 4px; font-size: 13px; color: var(--sub); }
+.backup input:not([type=checkbox]) { width: 100%; height: 44px; border: 0; border-radius: 12px; background: #f3f2f0; padding: 0 12px; font-size: 16px; color: var(--ink); -webkit-appearance: none; appearance: none; }
+.backup .check { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink); }
+.backup .check input { flex: none; width: 22px; height: 22px; accent-color: #a8752a; }
+.plain { flex: 1; min-height: 44px; font-size: 14px; color: var(--sub); text-decoration: underline; text-underline-offset: 3px; }
+.plain.danger, .backup .warn, .backup #sync-error { color: var(--danger); }
+.backup #sync-state { color: var(--ink); white-space: pre-line; }
+.backup button:disabled { opacity: .5; }
 .backup #backup-state { color: var(--ink); white-space: pre-line; }
 .backup p { font-size: 13px; line-height: 1.7; color: var(--sub); }
 .backup small { font-size: 12px; color: var(--sub); text-align: center; }

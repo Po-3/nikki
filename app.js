@@ -1,5 +1,7 @@
 import * as db from "./db.js";
-import { addPhoto, thumbImage, sweep } from "./photos.js";
+import { hasSynced } from "./sync.js";
+import { startSyncUi, renderSync } from "./syncui.js";
+import { addPhoto, thumbImage, sweep, arrived } from "./photos.js";
 import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { makeZip, readZip } from "./zip.js";
@@ -19,6 +21,11 @@ let monthShown = null;     // カレンダーに出している月の1日
 let editingId = null;
 let spotId = null;         // 開いている・直しているスポット
 let tripId = null;         // 開いている・直しているまとめ。null なら新しく作る
+
+/** 直した時刻。ほかの端末の時計が進んでいても、前の内容より必ず新しくする */
+const stamp = (before) => Math.max(Date.now(), (before?.updatedAt ?? 0) + 1);
+/** 消したものを戻すとき用。「消した」という知らせより新しくする */
+const revived = (x) => ({ ...x, updatedAt: stamp(x) + 1 });
 
 const newId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
@@ -176,9 +183,11 @@ function renderTimeline(addedId) {
     empty.style.whiteSpace = "pre-line";
     $("timeline").replaceChildren(...chips, empty);
     if (loaded && !entries.length && !trips.length && !spots.length) {
+      const login = button("text", "", openSync);
+      login.textContent = "ログインして引き継ぐ";
       const move = button("text", "", () => $("import-file").click());
-      move.textContent = "前の端末から引き継ぐ";
-      $("timeline").append(move);
+      move.textContent = "控えのZIPから引き継ぐ";
+      $("timeline").append(login, move);
     }
     return;
   }
@@ -405,9 +414,11 @@ let editFinished = true; // 保存か削除で閉じたか
 
 const editState = () => JSON.stringify([$("edit-date").value, $("edit-time").value, $("edit-text").value, editPhotos.list.map((p) => p.id)]);
 let editBefore = "";
+let editing = null; // 直している日記の、開いたときの内容。直している間にほかの端末で消されても、保存できるように
 
 function openEditor(entry) {
   editingId = entry.id;
+  editing = entry;
   $("edit-date").value = entry.date;
   $("edit-time").value = entry.time;
   $("edit-text").value = entry.text;
@@ -422,16 +433,16 @@ $("edit-add-photo").addEventListener("click", () => pickPhotos(editPhotos));
 $("edit-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (addingPhotos) return toast("写真を読み込んでいます。少し待ってください。");
-  const before = entries.find((x) => x.id === editingId);
-  if (!before) return $("editor").close();
+  const now = entries.find((x) => x.id === editingId);
+  const before = now ?? editing;
   const text = $("edit-text").value.trim();
   const photos = editPhotos.list;
   if (!text && !photos.length) return toast("中身が空です。消すときは「削除」を押してください。");
   const tagged = takeTags(text);
   const added = tagged.names.map(newSpot);
-  const updated = { ...before, date: $("edit-date").value, time: $("edit-time").value.slice(0, 5), text: tagged.text, photos, updatedAt: Date.now() };
+  const updated = { ...before, date: $("edit-date").value, time: $("edit-time").value.slice(0, 5), text: tagged.text, photos, updatedAt: now ? stamp(now) : revived(before).updatedAt };
   if (!(await attempt(() => db.putAll({ entries: [updated], spots: added })))) return;
-  entries = entries.map((x) => (x.id === updated.id ? updated : x));
+  entries = merge(entries, [updated]);
   editFinished = true;
   $("editor").close();
   addSpots(added);
@@ -448,8 +459,9 @@ $("edit-delete").addEventListener("click", async () => {
   $("editor").close();
   refresh();
   toast("削除しました", "元に戻す", async () => {
-    if (!(await attempt(() => db.put("entries", entry)))) return;
-    entries.push(entry);
+    const back = revived(entry);
+    if (!(await attempt(() => db.put("entries", back)))) return;
+    entries = merge(entries, [back]);
     refresh();
   });
 });
@@ -624,7 +636,7 @@ $("trip-form").addEventListener("submit", async (e) => {
   if (!title) return toast("名前を入れてください。");
   if (end < start) return toast("「おわり」が「はじまり」より前になっています。");
   const isNew = tripId === null;
-  const trip = { id: tripId ?? newId(), title, start, end, updatedAt: Date.now() };
+  const trip = { id: tripId ?? newId(), title, start, end, updatedAt: stamp(trips.find((t) => t.id === tripId)) };
   if (!(await attempt(() => db.put("trips", trip)))) return;
   trips = [...trips.filter((t) => t.id !== trip.id), trip];
   $("trip-editor").close();
@@ -640,8 +652,9 @@ $("trip-delete").addEventListener("click", async () => {
   $("trip").close();
   refresh();
   toast("まとめを削除しました。日記は残っています。", "元に戻す", async () => {
-    if (!(await attempt(() => db.put("trips", trip)))) return;
-    trips.push(trip);
+    const back = revived(trip);
+    if (!(await attempt(() => db.put("trips", back)))) return;
+    trips = merge(trips, [back]);
     refresh();
   });
 });
@@ -798,7 +811,7 @@ function renderSpot() {
 }
 
 async function updateSpot(spot) {
-  const next = { ...spot, updatedAt: Date.now() };
+  const next = { ...spot, updatedAt: stamp(spot) };
   if (!(await attempt(() => db.put("spots", next)))) return false;
   setSpots(spots.map((s) => (s.id === next.id ? next : s)));
   refresh();
@@ -828,6 +841,7 @@ $("spot-form").addEventListener("submit", async (e) => {
   const [name, ...aliases] = [...new Set([$("spot-name").value, ...$("spot-aliases").value.split(/[、,，]/)].map((n) => n.trim()).filter(Boolean))];
   if (!$("spot-name").value.trim()) return toast("名前を入れてください。");
   if ([name, ...aliases].some((n) => [...n].length < MIN_NAME)) return toast(`名前は${MIN_NAME}文字以上にしてください。`);
+  if (!spot) { $("spot-editor").close(); return toast("このスポットは、ほかの端末で削除されました。"); }
   const taken = [name, ...aliases].map(findByName).find((s) => s && s.id !== spot.id);
   if (taken) return toast(`その名前は「${taken.name}」で使われています。`);
   // 名前を変えたことで、つながっていた日記が外れてしまうなら、前の名前も呼び方として残す
@@ -846,8 +860,9 @@ $("spot-delete").addEventListener("click", async () => {
   if ($("spot").open) $("spot").close();
   refresh();
   toast("スポットを削除しました。日記は残っています。", "元に戻す", async () => {
-    if (!(await attempt(() => db.put("spots", spot)))) return;
-    addSpots([spot]);
+    const back = revived(spot);
+    if (!(await attempt(() => db.put("spots", back)))) return;
+    setSpots(merge(spots, [back]));
     refresh();
   });
 });
@@ -1004,7 +1019,7 @@ $("layouts").append(...Object.entries(LAYOUTS).map(([name, label]) => {
 for (const which of ["old", "new"]) {
   $(`order-${which}`).addEventListener("click", () => { newestFirst = which === "new"; keepSetting("nikki-order", which); applyLayout(); });
 }
-$("open-settings").addEventListener("click", () => { $("month").close(); renderBackupState(); $("settings").showModal(); });
+$("open-settings").addEventListener("click", () => { $("month").close(); openSettings(); });
 
 /* ---------- 控え（日記と写真を1つの ZIP にする） ---------- */
 
@@ -1015,6 +1030,16 @@ const countText = (e, t, s) => `日記${e.length}件・写真${e.reduce((n, x) =
 function renderBackupState() {
   const last = setting(BACKUP_KEY, "");
   $("backup-state").textContent = `この端末：${countText(entries, trips, spots)}` + (isDateKey(last) ? `\n前回の書き出し：${formatDate(last)}` : "");
+}
+
+function openSettings() {
+  renderBackupState();
+  $("settings").showModal();
+  renderSync();
+}
+function openSync() {
+  if (!$("settings").open) openSettings();
+  $("sync-title").scrollIntoView();
 }
 
 const photoName = (entry, photo) => `${entry.date}_${entry.time.replace(":", "")}_${photo.id}.jpg`;
@@ -1110,6 +1135,11 @@ async function importBackup(file) {
     return toast("このファイルは、にっきの控えとして読めませんでした。");
   }
   if (!newEntries.length && !newTrips.length && !newSpots.length) return toast("新しく読み込むものはありませんでした。");
+  // 同期したあとの端末に無いものは、消したものかもしれない。控えから戻すときは「いま戻した」ことにして、消した知らせに負けないようにする
+  if (hasSynced()) {
+    const back = (current, list) => { const known = new Set(current.map((x) => x.id)); return list.map((x) => (known.has(x.id) ? x : revived(x))); };
+    [newEntries, newTrips, newSpots] = [back(entries, newEntries), back(trips, newTrips), back(spots, newSpots)];
+  }
   $("import").disabled = true;
   let missing = 0;
   const ok = await attempt(async () => {
@@ -1220,6 +1250,8 @@ load().then(async (ok) => {
   if (!ok) return;
   await takeShared();
   await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list].map((p) => p.id)));
+  // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
+  await startSyncUi(toast, { pulled: load, photo: arrived, open: openSync });
 }).catch(console.error);
 
 // 手元で直しているときは古いファイルが出ないよう登録しない（試すときは ?sw を付ける）

@@ -69,6 +69,13 @@ export function thumbImage(photo) {
   return img;
 }
 
+/** 同期で写真が届いたら、出ている枠に入れる */
+export function arrived(id) {
+  for (const img of document.querySelectorAll("img[data-photo]")) {
+    if (img.dataset.photo === id && !img.src) thumbUrl(id).then((u) => { img.src = u; }, console.error);
+  }
+}
+
 /** どの日記からも使われていない写真を消す。「元に戻す」や書きかけの分を消さないよう、1日は残す */
 export async function sweep(used) {
   for (const id of await db.getKeys("photos")) {

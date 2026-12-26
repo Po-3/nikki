@@ -60,7 +60,7 @@
   </div>
   <div class="weekdays" aria-hidden="true"></div>
   <div id="month-grid"></div>
-  <button id="open-settings" class="text wide" type="button">見た目・引き継ぎ</button>
+  <button id="open-settings" class="text wide" type="button">見た目・同期</button>
 </dialog>
 
 <dialog id="search" class="tall" aria-label="日記を探す">
@@ -75,7 +75,7 @@
 <dialog id="settings" class="tall" aria-labelledby="settings-title">
   <div class="sheet-head">
     <span class="icon"></span>
-    <h2 id="settings-title">見た目・引き継ぎ</h2>
+    <h2 id="settings-title">見た目・同期</h2>
     <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <h3>レイアウト</h3>
@@ -85,15 +85,71 @@
     <button id="order-old" type="button">朝から順に</button>
     <button id="order-new" type="button">新しい順に</button>
   </div>
-  <h3>機種変更の引き継ぎ・控え</h3>
+  <h3 id="sync-title">端末の間で同期</h3>
+  <div class="backup" id="sync-box">
+    <p id="sync-account"></p>
+    <p id="sync-error" role="status"></p>
+    <form id="sync-login">
+      <p>ログインすると、スマホとパソコンで同じ日記を使えます。機種変更や故障のときも、ログインすれば戻せます。「行きたいところ」と同じメールアドレスとパスワードです。</p>
+      <label>メールアドレス<input id="login-email" type="email" autocomplete="username" required></label>
+      <label>パスワード<input id="login-password" type="password" autocomplete="current-password" required></label>
+      <button class="text primary" type="submit">ログイン</button>
+      <button id="login-by-mail" class="plain" type="button">パスワードを忘れたとき</button>
+    </form>
+    <form id="sync-mail" hidden>
+      <label>メールアドレス<input id="mail-email" type="email" autocomplete="email" required></label>
+      <button id="mail-send" class="text primary" type="button">ログイン用のメールを送る</button>
+      <div id="mail-rest" class="backup" hidden>
+        <p>届いたメールのリンクを、開かずに長押し（パソコンでは右クリック）でコピーして、貼り付けてください。</p>
+        <label>メールのリンク<input id="mail-link" type="text" autocomplete="off" autocapitalize="off"></label>
+        <button class="text" type="submit">ログイン</button>
+      </div>
+      <button id="login-by-password" class="plain" type="button">パスワードでログインする</button>
+    </form>
+    <form id="sync-setup" hidden>
+      <p id="setup-lead"></p>
+      <label>合言葉（10文字以上）<input id="phrase-new" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+      <div class="row">
+        <button id="phrase-make" class="text" type="button">おまかせで作る</button>
+        <button id="phrase-copy" class="text" type="button">コピー</button>
+      </div>
+      <p class="warn">合言葉を忘れ、同期できている端末も控えも無くなると、日記は誰にも戻せません。</p>
+      <label class="check"><input id="phrase-kept" type="checkbox"><span>合言葉を、紙やパスワード管理アプリに控えました</span></label>
+      <button class="text primary" type="submit">この合言葉にする</button>
+      <button id="setup-cancel" class="plain" type="button">やめる</button>
+    </form>
+    <form id="sync-unlock" hidden>
+      <p>ほかの端末で決めた合言葉を入れてください。この端末で入れるのは、最初の1回だけです。</p>
+      <label>合言葉<input id="phrase-old" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+      <button class="text primary" type="submit">同期を始める</button>
+      <button id="phrase-forgot" class="plain" type="button">合言葉を忘れたとき</button>
+      <div class="row">
+        <button class="plain" type="button" data-logout>ログアウト</button>
+        <button id="unlock-wipe" class="plain danger" type="button">クラウドの日記を消す</button>
+      </div>
+    </form>
+    <form id="sync-password" hidden>
+      <p>「行きたいところ」のパスワードも、同じものに変わります。</p>
+      <label>新しいパスワード（8文字以上）<input id="password-new" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="text primary" type="submit">パスワードを決める</button>
+      <button id="password-cancel" class="plain" type="button">やめる</button>
+    </form>
+    <div id="sync-on" class="backup" hidden>
+      <p id="sync-state"></p>
+      <button id="sync-now" class="text" type="button">いま同期する</button>
+      <div class="row">
+        <button id="phrase-change" class="plain" type="button">合言葉を変える</button>
+        <button id="password-change" class="plain" type="button">パスワードを変える</button>
+      </div>
+      <div class="row">
+        <button class="plain" type="button" data-logout>ログアウト</button>
+        <button id="cloud-delete" class="plain danger" type="button">クラウドの日記を消す</button>
+      </div>
+    </div>
+  </div>
+  <h3>控え（ZIP）</h3>
   <div class="backup">
-    <p>日記はこの端末の中だけに保存されます。新しい端末へは、次の順で移します。</p>
-    <ol>
-      <li>この端末で「控えを書き出す」を押す（写真・まとめ・スポット・見た目も入ります）</li>
-      <li>出来たZIPを、Googleドライブなどで新しい端末へ渡す</li>
-      <li>新しい端末で「にっき」を入れ、「控えを読み込む」でZIPを選ぶ</li>
-    </ol>
-    <p>件数が同じになったのを確かめるまで、前の端末の日記は消さないでください。故障に備えて、ときどき書き出しておくと安心です。</p>
+    <p>日記・写真・まとめ・スポットを、1つのファイルに書き出します。同期を使っていても、ときどき書き出しておくと安心です。同期を使わずに新しい端末へ移すときは、このZIPを渡して「控えを読み込む」で選びます。</p>
     <p id="backup-state"></p>
     <div class="row">
       <button id="export" class="text" type="button">控えを書き出す</button>

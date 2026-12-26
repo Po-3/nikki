@@ -1,0 +1,440 @@
+// クラウド同期。ログインして合言葉を入れた端末どうしで、日記・まとめ・スポット・写真をそろえる。
+// - 端末の中（IndexedDB）が元。圏外でもそのまま使え、変えた分は控えておいて、つながったら送る
+// - あとから変えたほうが勝つ。消したことも「消した」という中身で送る
+// - 送る前に端末で暗号化する。クラウドから見えるのは、件数・大きさ・変えた時刻だけ
+import * as db from "./db.js";
+import * as box from "./crypto.js";
+import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+
+const AUTH_KEY = "nikki-auth"; // 同じアドレスで動く ikitai とは、ログインを分ける
+const ACCOUNT_KEY = "nikki-account";
+const TRACK_KEY = "nikki-sync-user";
+const BUCKET = "nikki-photos";
+
+/** phase: loading（確認中）/ off（ログインしていない）/ setup（合言葉を決める）/ locked（合言葉を入れる）/ on（同期中） */
+export const state = { phase: "loading", email: "", running: false, okAt: 0, error: "", pending: 0, photosLeft: 0, photosMissing: 0, unreadable: 0, lost: false };
+let hooks = { changed() {}, pulled() {}, photo() {} };
+const set = (patch) => { Object.assign(state, patch); hooks.changed(); };
+
+const read = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const write = (key, value) => { try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); } catch { /* 次に開いたとき聞き直すだけ */ } };
+
+let client = null;
+let uid = "";
+let keys = null;   // 暗号の鍵 { aes, mac }
+let keyId = "";
+let synced = false; // このログインで、一度は最後まで同期したか
+export const hasSynced = () => synced;
+
+/* ---------- 接続 ---------- */
+
+let library;
+const loadLibrary = () => library ??= new Promise((resolve, reject) => {
+  const s = document.createElement("script");
+  s.src = "./vendor/supabase.js";
+  s.onload = resolve;
+  s.onerror = () => { library = undefined; s.remove(); reject(new Error("network: library")); };
+  document.head.append(s);
+});
+
+async function connect() {
+  await loadLibrary();
+  client ??= self.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { storageKey: AUTH_KEY, detectSessionInUrl: false },
+    global: { fetch: (url, init = {}) => fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(90000) }) },
+  });
+  return client;
+}
+
+const isNetwork = (e) => navigator.onLine === false || e?.name === "AuthRetryableFetchError" ||
+  /failed to fetch|network|load failed|timed? ?out|aborted/i.test(`${e?.name} ${e?.message}`);
+
+function errorText(e) {
+  const code = e?.code ?? "";
+  const m = e?.message ?? String(e);
+  if (isNetwork(e)) return "通信できませんでした。つながったら、自動でやり直します。";
+  if (code === "invalid_credentials") return "メールアドレスかパスワードが違います。";
+  if (code === "otp_expired") return "このリンクは期限切れか、使用済みです。メールを送り直してください。";
+  if (code === "otp_disabled" || code === "signup_disabled" || /signups? not allowed/i.test(m)) return "このメールアドレスは登録されていません。";
+  if (code === "over_email_send_rate_limit" || /rate limit/i.test(m)) return "メールを続けて送れる数を超えました。時間をおいてお試しください。";
+  if (code === "42P01" || code === "PGRST205" || /bucket not found/i.test(m)) return "クラウド側の準備がまだです（nikki_sync.sql の実行が必要です）。";
+  if (code === "42501" || /row-level security|permission denied/i.test(m)) return "クラウド側で、読み書きが許可されていません。";
+  if (/quota|exceeded|too large/i.test(m)) return "クラウドの空きが足りないか、写真が大きすぎます。";
+  return m;
+}
+/** 失敗したら画面に出せる言葉を、うまくいけば空文字を返す */
+const say = async (work) => { try { return (await work()) ?? ""; } catch (e) { console.error(e); return errorText(e); } };
+const must = ({ data, error }) => { if (error) throw error; return data; };
+
+/* ---------- ログイン ---------- */
+
+export const signIn = (email, password) => say(async () => {
+  const c = await connect();
+  await entered(must(await c.auth.signInWithPassword({ email: email.trim(), password })).user);
+});
+
+export const sendMail = (email) => say(async () => {
+  const c = await connect();
+  must(await c.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } }));
+});
+
+/** メールのリンクを貼り付けてログインする（リンクを開くと、アプリではなくブラウザがログインしてしまうことがあるため） */
+export const signInWithLink = (link) => say(async () => {
+  let u;
+  try {
+    u = new URL(link.trim());
+    const inner = u.searchParams.get("q") ?? u.searchParams.get("url"); // メールアプリがはさむ転送用のリンク
+    if (inner && /^https?:/i.test(inner)) u = new URL(inner);
+  } catch { return "メールのリンク全体をコピーして、貼り付けてください。"; }
+  const token = u.searchParams.get("token") ?? u.searchParams.get("token_hash");
+  if (!token) return "リンクにログインの情報が見つかりません。リンク全体をコピーしてください。";
+  const c = await connect();
+  await entered(must(await c.auth.verifyOtp({ token_hash: token, type: u.searchParams.get("type") ?? "magiclink" })).user);
+});
+
+export const setPassword = (password) => say(async () => {
+  must(await (await connect()).auth.updateUser({ password, data: { has_password: true } }));
+});
+
+async function entered(user) {
+  uid = user.id;
+  write(ACCOUNT_KEY, { uid, email: user.email ?? "" });
+  set({ email: user.email ?? "", error: "", lost: false });
+  if (await useStoredKey()) { set({ phase: "on" }); syncNow(); return; }
+  set({ phase: (await fetchKeyRow()) ? "locked" : "setup" });
+}
+
+/** この端末だけログアウトする。日記は端末に残る */
+export async function signOut() {
+  const old = client;
+  leave(false);
+  client = null;
+  // 圏外だと長く待つことがあるので、待つのは少しだけ。ログインの情報はこちらでも消す
+  if (old) await Promise.race([old.auth.signOut({ scope: "local" }).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+  old?.auth.stopAutoRefresh();
+  write(AUTH_KEY, null);
+}
+
+function leave(lost) {
+  uid = "";
+  clearTimeout(timer);
+  clearTimeout(retryTimer);
+  timer = 0;
+  write(ACCOUNT_KEY, null);
+  set({ phase: "off", email: "", error: "", okAt: 0, photosLeft: 0, lost });
+}
+
+/** ログインが生きているか確かめる。圏外なら投げ、本当に切れていればログアウトの状態にして false */
+async function alive() {
+  const c = await connect();
+  const { data, error } = await c.auth.getSession();
+  if (data.session) return data.session.user.id === uid;
+  if (isNetwork(error)) throw error ?? new Error("network");
+  leave(true);
+  return false;
+}
+
+/* ---------- 合言葉と鍵 ---------- */
+
+const fetchKeyRow = async () => must(await client.from("nikki_keys").select("key_id, sealed").eq("user_id", uid).maybeSingle());
+
+async function useStoredKey() {
+  const saved = await db.getSync("key");
+  if (!saved || saved.uid !== uid) return false;
+  keys = await box.useMaster(saved.master);
+  keyId = saved.keyId;
+  synced = !!(await db.getSync("synced"));
+  write(TRACK_KEY, uid);
+  return true;
+}
+
+async function adopt(master, id) {
+  await db.clearSync(); // 別のログイン・別の鍵で送った分の控えは使えない。全部を突き合わせ直す
+  await db.setSync("key", { uid, keyId: id, master });
+  await useStoredKey();
+  set({ phase: "on", error: "", unreadable: 0 });
+  syncNow();
+}
+
+export const unlock = (phrase) => say(async () => {
+  const row = await fetchKeyRow();
+  if (!row) { set({ phase: "setup" }); return "合言葉がまだ決まっていません。ここで決めてください。"; }
+  const master = await box.openMaster(row.sealed, phrase);
+  if (!master) return "合言葉が違います。";
+  await adopt(master, row.key_id);
+});
+
+export const setup = (phrase) => say(async () => {
+  const weak = box.weakPhrase(phrase);
+  if (weak) return weak;
+  const master = box.makeMaster();
+  const id = crypto.randomUUID();
+  const { error } = await client.from("nikki_keys").insert({ user_id: uid, key_id: id, sealed: await box.sealMaster(master, phrase) });
+  if (error?.code === "23505") { set({ phase: "locked" }); return "ほかの端末で、先に合言葉が決められていました。その合言葉を入れてください。"; }
+  if (error) throw error;
+  await adopt(master, id);
+});
+
+/** 使えている端末なら、前の合言葉を忘れていても決め直せる */
+export const changePhrase = (phrase) => say(async () => {
+  const weak = box.weakPhrase(phrase);
+  if (weak) return weak;
+  const { master } = await db.getSync("key");
+  const rows = must(await client.from("nikki_keys").update({ sealed: await box.sealMaster(master, phrase), updated_at: new Date().toISOString() })
+    .eq("user_id", uid).eq("key_id", keyId).select("key_id"));
+  if (!rows.length) return "クラウドの鍵が、この端末のものと違います。いったん同期してからお試しください。";
+});
+
+/** クラウドに預けた分を全部消して、ログアウトする。端末の日記は残る */
+export const deleteCloud = () => say(async () => {
+  if (!(await alive())) return "ログインし直してください。";
+  await navigator.locks.request("nikki-sync", () => navigator.locks.request("nikki-photos", async () => {
+    must(await client.from("nikki_items").delete().eq("user_id", uid));
+    for (;;) {
+      const files = must(await client.storage.from(BUCKET).list(uid, { limit: 500 }));
+      if (!files.length) break;
+      const gone = must(await client.storage.from(BUCKET).remove(files.map((f) => `${uid}/${f.name}`)));
+      if (!gone.length) throw new Error("写真を消せませんでした。");
+    }
+    must(await client.from("nikki_keys").delete().eq("user_id", uid));
+    await db.clearSync();
+    write(TRACK_KEY, null);
+    keys = null;
+    synced = false;
+  }));
+  await signOut();
+});
+
+/* ---------- 日記・まとめ・スポット ---------- */
+
+const PAGE = 1000;
+const CHUNK = 400;
+const OVERLAP = 30000; // 別の端末とほぼ同時に書いたものを取りこぼさないよう、少し手前から読み直す
+
+/** since よりあとに書かれた行を最後まで読む。続きは「何行目」ではなく時刻で頼む（読む途中で行が動いても飛ばさないように） */
+async function pull(since) {
+  const out = new Map();
+  let from = since;
+  for (let same = 0; ;) {
+    let q = client.from("nikki_items").select("item_id, data, updated_at").eq("user_id", uid);
+    if (from) q = q.gte("updated_at", from);
+    const page = must(await q.order("updated_at").order("item_id").range(same, same + PAGE - 1));
+    let fresh = 0;
+    for (const r of page) {
+      if (out.get(r.item_id)?.updated_at !== r.updated_at) fresh++;
+      out.set(r.item_id, r);
+    }
+    if (!fresh) return [...out.values()];
+    const last = page.at(-1).updated_at;
+    if (last === from) same += page.length;
+    else { from = last; same = 0; }
+  }
+}
+
+async function openRows(rows) {
+  let bad = 0;
+  const out = await Promise.all(rows.map(async (r) => {
+    try {
+      const x = await box.decryptItem(keys, r.item_id, r.data);
+      if (db.ITEM_STORES.includes(x.store) && typeof x.id === "string" && Number.isFinite(x.at) && (x.removed || x.item?.id === x.id)) return x;
+    } catch (e) { console.error(e); }
+    bad++;
+    return null;
+  }));
+  return { items: out.filter(Boolean), bad };
+}
+
+async function push(list) {
+  for (let i = 0; i < list.length; i += CHUNK) {
+    const part = list.slice(i, i + CHUNK);
+    const at = new Map();
+    const rows = (await Promise.all(part.map(async (o) => {
+      const item = o.removed ? null : await db.get(o.store, o.id);
+      if (!o.removed && !item) return null;
+      const id = await box.hideId(keys, o.key);
+      const edited = o.removed ? o.at : item.updatedAt || 1;
+      at.set(id, edited);
+      return { user_id: uid, item_id: id, edited_at: edited, data: await box.encryptItem(keys, id, { store: o.store, id: o.id, at: edited, removed: o.removed, item }) };
+    }))).filter(Boolean);
+    const kept = must(await client.from("nikki_items").upsert(rows, { onConflict: "user_id,item_id" }).select("item_id, edited_at"));
+    await db.sent(part);
+    // 送ったものより新しい内容がクラウドにあったら、そちらをもらう
+    const newer = kept.filter((r) => Number(r.edited_at) > at.get(r.item_id)).map((r) => r.item_id);
+    for (let j = 0; j < newer.length; j += 50) {
+      const got = must(await client.from("nikki_items").select("item_id, data").eq("user_id", uid).in("item_id", newer.slice(j, j + 50)));
+      if (await db.applyRemote((await openRows(got)).items, false)) await hooks.pulled();
+    }
+    set({ pending: await db.count("outbox") });
+  }
+}
+
+/** 続けてよければ true。鍵が変わっていたら、合言葉の画面に切り替える */
+async function runOnce() {
+  if (!(await alive())) return false;
+  const row = await fetchKeyRow();
+  if (row?.key_id !== keyId) { set({ phase: row ? "locked" : "setup" }); return false; }
+  const since = synced ? await db.getSync("cursor") : undefined;
+  const rows = await pull(since);
+  const { items, bad } = await openRows(rows);
+  if (await db.applyRemote(items, !synced)) await hooks.pulled();
+  if (rows.length && !bad) await db.setSync("cursor", new Date(Math.max(...rows.map((r) => Date.parse(r.updated_at))) - OVERLAP).toISOString());
+  await push(await db.getAll("outbox"));
+  if (!synced) { await db.setSync("synced", true); synced = true; }
+  set({ unreadable: bad });
+  return true;
+}
+
+let again = false;
+let timer = 0;
+let retryTimer = 0;
+let tries = 0;
+
+export async function syncNow() {
+  clearTimeout(retryTimer);
+  if (state.phase !== "on") return false;
+  if (state.running) { again = true; return false; }
+  if (navigator.onLine === false) { set({ error: "圏外です。つながったら同期します。", pending: await db.count("outbox") }); return false; }
+  set({ running: true });
+  let ok = false;
+  try {
+    ok = await navigator.locks.request("nikki-sync", async () => {
+      let go;
+      do { again = false; go = await runOnce(); } while (go && again);
+      return go;
+    });
+    if (ok) { tries = 0; set({ okAt: Date.now(), error: "" }); }
+  } catch (e) {
+    console.error(e);
+    if (state.phase === "on") { set({ error: errorText(e) }); retry(); }
+  }
+  set({ running: false, pending: await db.count("outbox") });
+  if (ok) syncPhotos();
+  return ok;
+}
+
+function retry() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => { if (!document.hidden) syncNow(); }, [10, 30, 90, 300][Math.min(tries++, 3)] * 1000);
+}
+
+/* ---------- 写真（文章のあとから、裏で少しずつ） ---------- */
+
+const flag = (id) => "up:" + id;
+let photosBusy = false;
+let photosAgain = false;
+
+async function sendPhoto(id) {
+  const p = await db.get("photos", id);
+  if (!p) return;
+  const name = await box.hideId(keys, "photo:" + id);
+  for (const [end, blob] of [[".t", p.thumb], [".f", p.full]]) {
+    const body = new Blob([await box.encryptBytes(keys, name + end, new Uint8Array(await blob.arrayBuffer()))]);
+    must(await client.storage.from(BUCKET).upload(`${uid}/${name}${end}`, body, { upsert: true, contentType: "application/octet-stream" }));
+  }
+  await db.setSync(flag(id), true);
+}
+
+/** まだクラウドに無ければ false（撮った端末が送り終えていない） */
+async function fetchPhoto(id) {
+  const name = await box.hideId(keys, "photo:" + id);
+  const got = [];
+  for (const end of [".t", ".f"]) {
+    const { data, error } = await client.storage.from(BUCKET).download(`${uid}/${name}${end}`);
+    if (error) {
+      const status = Number(error.status ?? error.statusCode ?? error.originalError?.status);
+      if (status === 404 || status === 400) return false;
+      throw error;
+    }
+    got.push(new Blob([await box.decryptBytes(keys, name + end, new Uint8Array(await data.arrayBuffer()))], { type: "image/jpeg" }));
+  }
+  await db.put("photos", { id, thumb: got[0], full: got[1] });
+  await db.setSync(flag(id), true);
+  hooks.photo(id);
+  return true;
+}
+
+async function syncPhotos() {
+  if (photosBusy) { photosAgain = true; return; }
+  photosBusy = true;
+  try {
+    await navigator.locks.request("nikki-photos", async () => {
+      do {
+        photosAgain = false;
+        const forKey = keyId;
+        const [entries, local, marks] = await Promise.all([db.getAll("entries"), db.getKeys("photos"), db.getKeys("sync")]);
+        const used = new Set(entries.sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos.map((p) => p.id)));
+        const have = new Set(local);
+        const up = new Set(marks.filter((k) => k.startsWith("up:")).map((k) => k.slice(3)));
+        const jobs = [...used].filter((id) => !have.has(id) || !up.has(id));
+        let left = jobs.length, missing = 0;
+        set({ photosLeft: left });
+        const worker = async () => {
+          for (let id; (id = jobs.shift());) {
+            if (state.phase !== "on" || keyId !== forKey) return;
+            if (have.has(id)) await sendPhoto(id);
+            else if (!(await fetchPhoto(id))) missing++;
+            set({ photosLeft: --left });
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        if (state.phase !== "on" || keyId !== forKey) return;
+        set({ photosMissing: missing });
+        // 日記から外して1日たち、この端末から掃除した写真は、クラウドからも消す
+        const gone = [...up].filter((id) => !used.has(id) && !have.has(id));
+        for (let i = 0; i < gone.length; i += 100) {
+          const part = gone.slice(i, i + 100);
+          const names = await Promise.all(part.map((id) => box.hideId(keys, "photo:" + id)));
+          must(await client.storage.from(BUCKET).remove(names.flatMap((n) => [`${uid}/${n}.t`, `${uid}/${n}.f`])));
+          await db.removeSync(part.map(flag));
+        }
+      } while (photosAgain);
+    });
+  } catch (e) {
+    console.error(e);
+    if (state.phase === "on") { set({ error: `写真：${errorText(e)}` }); retry(); }
+  } finally {
+    photosBusy = false;
+  }
+}
+
+/* ---------- いつ同期するか ---------- */
+
+function schedule() {
+  db.count("outbox").then((n) => set({ pending: n })).catch(console.error);
+  if (state.phase !== "on") return;
+  tries = 0;
+  clearTimeout(timer);
+  timer = setTimeout(() => { timer = 0; syncNow(); }, 800);
+}
+
+/** アプリを開いたときに1回だけ呼ぶ */
+export async function start(given) {
+  hooks = { ...hooks, ...given };
+  db.onChange(schedule);
+  // 開いたとき・戻ったときに取り込み、離れるときは待たずに送る
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { if (timer) { clearTimeout(timer); timer = 0; syncNow(); } }
+    else if (Date.now() - state.okAt > 15000) syncNow();
+  });
+  addEventListener("online", () => syncNow());
+
+  const key = await db.getSync("key");
+  if (key) write(TRACK_KEY, key.uid); // 控えを取り続ける（ログアウト中に消したものも、次に送れるように）
+  const back = new URLSearchParams(location.hash.slice(1)); // メールのリンクをそのまま開いて戻ってきたとき
+  if (back.get("access_token") && back.get("refresh_token")) {
+    history.replaceState(null, "", location.pathname);
+    const failed = await say(async () => {
+      await entered(must(await (await connect()).auth.setSession({ access_token: back.get("access_token"), refresh_token: back.get("refresh_token") })).user);
+    });
+    if (failed) set({ phase: "off", error: failed });
+    return;
+  }
+  const account = read(ACCOUNT_KEY);
+  if (!account?.uid) return set({ phase: "off" });
+  uid = account.uid;
+  set({ email: account.email, pending: await db.count("outbox") });
+  if (await useStoredKey()) { set({ phase: "on" }); syncNow(); return; }
+  // 合言葉を入れる前に閉じていた
+  const failed = await say(async () => { if (await alive()) set({ phase: (await fetchKeyRow()) ? "locked" : "setup" }); });
+  if (failed) { uid = ""; set({ phase: "off", error: failed }); }
+}
