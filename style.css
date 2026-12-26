@@ -102,6 +102,19 @@ header { background: #fff; padding-top: env(safe-area-inset-top); }
 .lay-thread .entry .time { align-self: flex-start; }
 .lay-thread .count-toggle { margin-top: 0; }
 
+/* LINE の取り込み */
+.backup b { font-weight: 600; color: var(--ink); }
+#line-form { display: grid; gap: 12px; }
+#line-form h2 { font-size: 17px; font-weight: 400; text-align: center; padding: 6px 0; }
+#line-form p { font-size: 14px; line-height: 1.7; }
+#line-note { color: var(--sub); }
+#line-names { border: 0; padding: 0; }
+#line-names legend { font-size: 13px; color: var(--sub); padding: 0; }
+#line-names label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; overflow-wrap: anywhere; }
+#line-names input { width: 20px; height: 20px; accent-color: #b98325; flex: none; }
+#line-sample { background: var(--gray); border-radius: 12px; padding: 12px 12px 1px; max-height: 32vh; overflow-y: auto; }
+#line-sample small { display: block; font-size: 12px; color: #5f5b56; margin-bottom: 6px; }
+
 /* 選ぶところ。見本は本物と同じ部品を小さくしたもの */
 #layouts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .layout { position: relative; border-radius: 14px; background: var(--gray); height: 178px; overflow: hidden; }

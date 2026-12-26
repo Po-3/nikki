@@ -85,6 +85,14 @@
     <button id="order-old" type="button">朝から順に</button>
     <button id="order-new" type="button">新しい順に</button>
   </div>
+  <h3>これまでの日記を入れる</h3>
+  <div class="backup">
+    <p><b>LINEのトーク</b>：LINEでそのトークを開き、右上のメニュー →「その他」→「トーク履歴を送信」でテキストを保存して、ここで選びます。</p>
+    <button id="line-pick" class="text" type="button">LINEのトーク履歴を選ぶ</button>
+    <input id="line-file" type="file" accept=".txt,text/plain" hidden>
+    <p><b>LINEのノートなど</b>：文をコピーして、日付と時刻を決めて貼り付けます。</p>
+    <button id="copy-in" class="text" type="button">1件ずつ書き写す</button>
+  </div>
   <h3>控え</h3>
   <div class="backup">
     <p>日記はこの端末の中だけに保存されます。機種変更の前や、ときどき控えを書き出してください（写真も入ります）。</p>
@@ -95,6 +103,21 @@
     <input id="import-file" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" hidden>
     <small id="version"></small>
   </div>
+</dialog>
+
+<dialog id="line-import" aria-labelledby="line-title">
+  <form id="line-form">
+    <h2 id="line-title">LINEから取り込む</h2>
+    <p id="line-summary"></p>
+    <fieldset id="line-names"><legend>だれの発言を入れますか</legend></fieldset>
+    <div id="line-sample"></div>
+    <p id="line-note"></p>
+    <div class="row">
+      <button class="text" type="button" data-close>やめる</button>
+      <span class="spacer"></span>
+      <button id="line-go" class="text primary" type="submit"></button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="trips" class="tall" aria-labelledby="trips-title">

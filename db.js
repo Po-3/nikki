@@ -43,6 +43,7 @@ export const getAll = (store) => run(store, "readonly", (tx) => tx.objectStore(s
 export const getKeys = (store) => run(store, "readonly", (tx) => tx.objectStore(store).getAllKeys());
 export const get = (store, id) => run(store, "readonly", (tx) => tx.objectStore(store).get(id));
 export const put = (store, item) => run(store, "readwrite", (tx) => tx.objectStore(store).put(item));
+export const removeMany = (store, ids) => run(store, "readwrite", (tx) => { ids.forEach((id) => tx.objectStore(store).delete(id)); });
 export const remove = (store, id) => run(store, "readwrite", (tx) => tx.objectStore(store).delete(id));
 /** まとめて保存する。{ entries: [...], spots: [...] } のように渡す。どれかで失敗したら全部なかったことになる */
 export const putAll = (groups) => run(Object.keys(groups), "readwrite", (tx) => {

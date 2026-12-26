@@ -2,6 +2,7 @@ import * as db from "./db.js";
 import { addPhoto, thumbImage, sweep } from "./photos.js";
 import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
+import { parseLine } from "./line.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, isDateKey, isTime } from "./dates.js";
 
@@ -288,11 +289,13 @@ function pickPhotos(tray) {
   $("photo-file").click();
 }
 
-$("photo-file").addEventListener("change", async (e) => {
+$("photo-file").addEventListener("change", (e) => {
   const files = [...e.target.files];
   e.target.value = "";
-  const tray = photoTarget;
-  if (!files.length || !tray) return;
+  if (files.length && photoTarget) addPhotosTo(photoTarget, files);
+});
+
+async function addPhotosTo(tray, files) {
   addingPhotos++;
   fitDraft();
   let unreadable = 0;
@@ -309,7 +312,7 @@ $("photo-file").addEventListener("change", async (e) => {
   addingPhotos--;
   fitDraft();
   if (unreadable) toast(`${unreadable}枚は、この端末では読み込めない形式でした。`);
-});
+}
 
 let viewerUrls = [];
 async function openViewer(photos, index) {
@@ -397,8 +400,11 @@ let editFinished = true; // 保存か削除で閉じたか
 const editState = () => JSON.stringify([$("edit-date").value, $("edit-time").value, $("edit-text").value, editPhotos.list.map((p) => p.id)]);
 let editBefore = "";
 
+/** entry を渡さなければ、日付と時刻を決めて新しく書く（書き写し用） */
 function openEditor(entry) {
-  editingId = entry.id;
+  editingId = entry?.id ?? null;
+  $("edit-delete").hidden = !entry;
+  entry ??= { date: selected, time: nowTime(), text: "", photos: [] };
   $("edit-date").value = entry.date;
   $("edit-time").value = entry.time;
   $("edit-text").value = entry.text;
@@ -413,22 +419,28 @@ $("edit-add-photo").addEventListener("click", () => pickPhotos(editPhotos));
 $("edit-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (addingPhotos) return toast("写真を読み込んでいます。少し待ってください。");
-  const index = entries.findIndex((x) => x.id === editingId);
-  if (index < 0) return $("editor").close();
+  const isNew = editingId === null;
+  const now = Date.now();
+  const before = isNew ? { id: newId(), createdAt: now } : entries.find((x) => x.id === editingId);
+  if (!before) return $("editor").close();
   const text = $("edit-text").value.trim();
   const photos = editPhotos.list;
   if (!text && !photos.length) return toast("中身が空です。消すときは「削除」を押してください。");
   const tagged = takeTags(text);
   const added = tagged.names.map(newSpot);
-  const updated = { ...entries[index], date: $("edit-date").value, time: $("edit-time").value.slice(0, 5), text: tagged.text, photos, updatedAt: Date.now() };
+  const updated = { ...before, date: $("edit-date").value, time: $("edit-time").value.slice(0, 5), text: tagged.text, photos, updatedAt: now };
   if (!(await attempt(() => db.putAll({ entries: [updated], spots: added })))) return;
-  entries = entries.map((x) => (x.id === updated.id ? updated : x));
+  entries = isNew ? [...entries, updated] : entries.map((x) => (x.id === updated.id ? updated : x));
   editFinished = true;
   $("editor").close();
   addSpots(added);
   if (!document.querySelector("dialog[open]")) selected = updated.date;
   refresh();
-  if (added.length) announceSpots(updated, added);
+  if (isNew) {
+    selected = updated.date;
+    render();
+    toast(`${formatDate(updated.date)}に入れました`, "続けて書き写す", () => openEditor());
+  } else if (added.length) announceSpots(updated, added);
 });
 
 $("edit-delete").addEventListener("click", async () => {
@@ -910,7 +922,7 @@ $("search-form").addEventListener("submit", (e) => { e.preventDefault(); $("quer
 /* ---------- 見た目 ---------- */
 
 function applyLayout() {
-  for (const id of ["timeline", "trip-days", "spot-days"]) wearLayout($(id), layout);
+  for (const id of ["timeline", "trip-days", "spot-days", "line-sample"]) wearLayout($(id), layout);
   for (const b of $("layouts").querySelectorAll(".layout > button")) b.setAttribute("aria-pressed", b.dataset.layout === layout);
   $("order-old").setAttribute("aria-pressed", !newestFirst);
   $("order-new").setAttribute("aria-pressed", newestFirst);
@@ -1046,6 +1058,108 @@ $("import-file").addEventListener("change", async (e) => {
   toast(`日記${newEntries.length}件、まとめ${newTrips.length}件、スポット${newSpots.length}件を読み込みました` + (missing ? `（写真${missing}枚は控えに入っていませんでした）` : ""));
 });
 
+/* ---------- LINE のトーク履歴 ---------- */
+
+let lineMessages = [];
+
+const lineChosen = () => {
+  const names = new Set([...$("line-names").querySelectorAll("input:checked")].map((x) => x.value));
+  const known = new Set(entries.map((e) => e.id));
+  const chosen = lineMessages.filter((m) => names.has(m.name));
+  return { chosen, fresh: chosen.filter((m) => !known.has(m.id)) };
+};
+
+function renderLineImport() {
+  const { chosen, fresh } = lineChosen();
+  const days = chosen.map((m) => m.date).sort();
+  $("line-summary").textContent = chosen.length
+    ? `${formatDate(days[0])}〜${formatDate(days.at(-1))}の${chosen.length}件` + (fresh.length < chosen.length ? `（うち${chosen.length - fresh.length}件は取り込み済み）` : "")
+    : "入れる人を選んでください。";
+  $("line-sample").hidden = !fresh.length;
+  $("line-sample").replaceChildren(...fresh.slice(0, 3).flatMap((m) => {
+    const row = entryRow({ ...m, photos: [] });
+    row.inert = true;
+    return [el("small", "", formatDate(m.date)), row];
+  }));
+  $("line-go").textContent = `${fresh.length}件を取り込む`;
+  $("line-go").disabled = !fresh.length;
+}
+
+async function openLineImport(file) {
+  let result = null;
+  try { result = parseLine(await file.text()); } catch (err) { console.error(err); }
+  if (!result) return toast("このファイルは、LINEのトーク履歴として読めませんでした。");
+  if (!result.messages.length) return toast("取り込める文章がありませんでした。");
+  lineMessages = result.messages;
+  const counts = new Map();
+  for (const m of lineMessages) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
+  const names = [...counts].sort((a, b) => b[1] - a[1]);
+  $("line-names").hidden = names.length < 2;
+  $("line-names").replaceChildren($("line-names").firstElementChild, ...names.map(([name, n], i) => {
+    const label = el("label");
+    const box = el("input");
+    box.type = "checkbox";
+    box.value = name;
+    box.checked = i === 0;
+    box.addEventListener("change", renderLineImport);
+    label.append(box, `${name}（${n}件）`);
+    return label;
+  }));
+  $("line-note").textContent = (result.photos ? `写真・動画${result.photos}件は、LINEのファイルに中身が入っていないため取り込めません。` : "") +
+    "スタンプは入りません。";
+  renderLineImport();
+  $("line-import").showModal();
+}
+
+$("line-pick").addEventListener("click", () => $("line-file").click());
+$("line-file").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) openLineImport(file);
+});
+
+$("line-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if ($("line-go").disabled) return;
+  const added = lineChosen().fresh.map(({ id, date, time, text, createdAt }) => ({ id, date, time, text, photos: [], createdAt, updatedAt: createdAt }));
+  $("line-go").disabled = true;
+  if (!(await attempt(() => db.putAll({ entries: added })))) return renderLineImport();
+  entries = [...entries, ...added];
+  lineMessages = [];
+  goToDay(added.reduce((last, x) => (x.date > last ? x.date : last), added[0].date));
+  navigator.storage?.persist?.().catch(() => {});
+  toast(`${added.length}件を取り込みました`, "取り消す", async () => {
+    const ids = new Set(added.map((x) => x.id));
+    if (!(await attempt(() => db.removeMany("entries", [...ids])))) return;
+    entries = entries.filter((x) => !ids.has(x.id));
+    refresh();
+  });
+});
+
+$("copy-in").addEventListener("click", () => { $("settings").close(); openEditor(); });
+
+/** Android の共有メニューから渡されたもの。履歴のテキストは取り込みへ、文と写真は書く欄へ */
+async function takeShared() {
+  if (!new URLSearchParams(location.search).has("shared")) return;
+  history.replaceState(null, "", "./");
+  const cache = await caches.open("shared-to-nikki");
+  const text = await (await cache.match("./shared/text"))?.text();
+  const files = [];
+  for (const key of await cache.keys()) if (key.url.includes("/shared/file-")) files.push(await (await cache.match(key)).blob());
+  await caches.delete("shared-to-nikki");
+  const images = files.filter((f) => f.type.startsWith("image/"));
+  const talk = files.find((f) => !f.type.startsWith("image/"));
+  if (talk) return openLineImport(talk);
+  const asHistory = text && /^\[LINE\]/.test(text) && parseLine(text);
+  if (asHistory) return openLineImport(new Blob([text]));
+  if (text) {
+    $("draft").value = [$("draft").value.trimEnd(), text].filter(Boolean).join("\n");
+    fitDraft();
+    keepDraft();
+  }
+  if (images.length) await addPhotosTo(draftPhotos, images);
+}
+
 /* ---------- キーボードと画面の高さ（iPhone） ---------- */
 
 function fitViewport() {
@@ -1096,7 +1210,11 @@ fitViewport();
 fitDraft();
 applyLayout();
 render();
-load().then((ok) => ok && sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list].map((p) => p.id)))).catch(console.error);
+load().then(async (ok) => {
+  if (!ok) return;
+  await takeShared();
+  await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list].map((p) => p.id)));
+}).catch(console.error);
 
 // 手元で直しているときは古いファイルが出ないよう登録しない（試すときは ?sw を付ける）
 const local = ["localhost", "127.0.0.1"].includes(location.hostname);
