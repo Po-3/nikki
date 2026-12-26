@@ -60,7 +60,7 @@
   </div>
   <div class="weekdays" aria-hidden="true"></div>
   <div id="month-grid"></div>
-  <button id="open-settings" class="text wide" type="button">見た目・控え</button>
+  <button id="open-settings" class="text wide" type="button">見た目・引き継ぎ</button>
 </dialog>
 
 <dialog id="search" class="tall" aria-label="日記を探す">
@@ -75,7 +75,7 @@
 <dialog id="settings" class="tall" aria-labelledby="settings-title">
   <div class="sheet-head">
     <span class="icon"></span>
-    <h2 id="settings-title">見た目・控え</h2>
+    <h2 id="settings-title">見た目・引き継ぎ</h2>
     <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <h3>レイアウト</h3>
@@ -85,17 +85,16 @@
     <button id="order-old" type="button">朝から順に</button>
     <button id="order-new" type="button">新しい順に</button>
   </div>
-  <h3>これまでの日記を入れる</h3>
+  <h3>機種変更の引き継ぎ・控え</h3>
   <div class="backup">
-    <p><b>LINEのトーク</b>：LINEでそのトークを開き、右上のメニュー →「その他」→「トーク履歴を送信」でテキストを保存して、ここで選びます。</p>
-    <button id="line-pick" class="text" type="button">LINEのトーク履歴を選ぶ</button>
-    <input id="line-file" type="file" accept=".txt,text/plain" hidden>
-    <p><b>LINEのノートなど</b>：文をコピーして、日付と時刻を決めて貼り付けます。</p>
-    <button id="copy-in" class="text" type="button">1件ずつ書き写す</button>
-  </div>
-  <h3>控え</h3>
-  <div class="backup">
-    <p>日記はこの端末の中だけに保存されます。機種変更の前や、ときどき控えを書き出してください（写真も入ります）。</p>
+    <p>日記はこの端末の中だけに保存されます。新しい端末へは、次の順で移します。</p>
+    <ol>
+      <li>この端末で「控えを書き出す」を押す（写真・まとめ・スポット・見た目も入ります）</li>
+      <li>出来たZIPを、Googleドライブなどで新しい端末へ渡す</li>
+      <li>新しい端末で「にっき」を入れ、「控えを読み込む」でZIPを選ぶ</li>
+    </ol>
+    <p>件数が同じになったのを確かめるまで、前の端末の日記は消さないでください。故障に備えて、ときどき書き出しておくと安心です。</p>
+    <p id="backup-state"></p>
     <div class="row">
       <button id="export" class="text" type="button">控えを書き出す</button>
       <button id="import" class="text" type="button">控えを読み込む</button>
@@ -103,21 +102,6 @@
     <input id="import-file" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" hidden>
     <small id="version"></small>
   </div>
-</dialog>
-
-<dialog id="line-import" aria-labelledby="line-title">
-  <form id="line-form">
-    <h2 id="line-title">LINEから取り込む</h2>
-    <p id="line-summary"></p>
-    <fieldset id="line-names"><legend>だれの発言を入れますか</legend></fieldset>
-    <div id="line-sample"></div>
-    <p id="line-note"></p>
-    <div class="row">
-      <button class="text" type="button" data-close>やめる</button>
-      <span class="spacer"></span>
-      <button id="line-go" class="text primary" type="submit"></button>
-    </div>
-  </form>
 </dialog>
 
 <dialog id="trips" class="tall" aria-labelledby="trips-title">

@@ -1,6 +1,7 @@
+// アプリ本体では使わない。取り込み用の控えを作るときに、手元で使う道具。
 // LINE の「トーク履歴を送信」で出来るテキストを読む。
 // スマホ版は「時刻<タブ>名前<タブ>本文」、パソコン版は「時刻 名前 本文」（空白区切り）。
-import { isDateKey } from "./dates.js";
+import { isDateKey } from "../dates.js";
 
 const TIME = "(?:(午前|午後|AM|PM)\\s?)?(\\d{1,2}):(\\d{2})(?:\\s?(AM|PM))?";
 const TAB_LINE = new RegExp(`^${TIME}\\t(.*)$`, "i");

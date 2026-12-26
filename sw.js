@@ -15,7 +15,6 @@ const ASSETS = [
   "./zip.js",
   "./search.js",
   "./spots.js",
-  "./line.js",
   "./manifest.webmanifest",
   "./icons/icon-180.png",
   "./icons/icon-192.png",
@@ -49,7 +48,7 @@ async function receiveShare(request) {
   const words = [form.get("title"), form.get("text"), form.get("url")].filter((x) => typeof x === "string" && x.trim());
   await cache.put("./shared/text", new Response(words.join("\n")));
   const files = form.getAll("files").filter((f) => f instanceof File);
-  await Promise.all(files.map((f, i) => cache.put(`./shared/file-${i}`, new Response(f, { headers: { "Content-Type": f.type || "text/plain" } }))));
+  await Promise.all(files.map((f, i) => cache.put(`./shared/file-${i}`, new Response(f, { headers: { "Content-Type": f.type || "application/octet-stream" } }))));
   return Response.redirect("./?shared", 303);
 }
 
