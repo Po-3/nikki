@@ -1,18 +1,40 @@
-# アイコンを作る。 python3 scripts/make-icons.py
+# アイコン（開いた本）を作る。 python3 scripts/make-icons.py
+# 座標は 100×100。絵は中央の直径80の円に収める（Android がどの形に切り抜いても欠けないように）
 import os
 from PIL import Image, ImageDraw
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "icons")
 S = 2048
-img = Image.new("RGB", (S, S), "#f6ecd9")
+INK, PAPER = "#33312e", "#ffffff"
+img = Image.new("RGB", (S, S), PAPER)
 d = ImageDraw.Draw(img)
-u = S / 100
-box = lambda x0, y0, x1, y1: [x0 * u, y0 * u, x1 * u, y1 * u]
-d.ellipse(box(23, 25, 41, 43), fill="#eebf69")            # 日付の丸
-d.rounded_rectangle(box(46, 25, 78, 43), 6 * u, fill="#ffffff")
-d.rounded_rectangle(box(23, 49, 78, 75), 7 * u, fill="#ffffff")
-d.rounded_rectangle(box(31, 57, 70, 60.4), 1.7 * u, fill="#5b4f40")
-d.rounded_rectangle(box(31, 64.4, 57, 67.8), 1.7 * u, fill="#5b4f40")
-d.rounded_rectangle(box(53, 32.3, 71, 35.7), 1.7 * u, fill="#5b4f40")
+
+
+def curve(p0, p1, p2, p3, n=400):
+    for i in range(n + 1):
+        t = i / n
+        yield tuple((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e
+                    for a, b, c, e in zip(p0, p1, p2, p3))
+
+
+def line(p0, p1):
+    return curve(p0, p0, p1, p1, 800)
+
+
+def stroke(points, width):
+    r = width / 2
+    for x, y in points:
+        d.ellipse([(x - r) * S / 100, (y - r) * S / 100, (x + r) * S / 100, (y + r) * S / 100], fill=INK)
+
+
+for part in (
+    curve((50, 36), (43, 30.5), (34, 29.5), (24.5, 31)), line((24.5, 31), (24.5, 68)),
+    curve((24.5, 68), (34, 66.5), (43, 67.5), (50, 73)), curve((50, 73), (57, 67.5), (66, 66.5), (75.5, 68)),
+    line((75.5, 68), (75.5, 31)), curve((75.5, 31), (66, 29.5), (57, 30.5), (50, 36)), line((50, 36.5), (50, 72)),
+):
+    stroke(part, 4)
+stroke(curve((32.5, 42.5), (36, 42.3), (39, 42.8), (42, 44)), 3.4)
+stroke(curve((32.5, 51.5), (36, 51.3), (39, 51.8), (42, 53)), 3.4)
+
 for size in (180, 192, 512):
     img.resize((size, size), Image.LANCZOS).save(os.path.join(OUT, f"icon-{size}.png"), optimize=True)
