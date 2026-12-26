@@ -17,6 +17,7 @@ const ASSETS = [
   "./spots.js",
   "./places.js",
   "./sync.js",
+  "./drive.js",
   "./syncui.js",
   "./storageui.js",
   "./rescue.js",

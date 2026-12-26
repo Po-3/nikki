@@ -24,6 +24,7 @@ function renderBrief() {
     : phase === "locked" ? ["合言葉を入れてください", true]
     : phase === "loading" ? ["確認しています…", false]
     : phase === "off" ? (email || error ? ["止まっています", true] : ["使っていません", false])
+    : state.driveLost ? ["Googleドライブの接続が切れています", true]
     : error && navigator.onLine ? ["同期できていません", true]
     : waiting && !running ? [`送信待ちの日記：${waiting}件`, false]
     : pending && !running ? [`まだ送っていない変更：${pending}件`, false]
@@ -59,6 +60,8 @@ export function renderSync() {
   else if (state.pending) lines.push(`まだ送っていない変更：${state.pending}件`);
   if (state.photosLeft) lines.push(`写真を同期しています：残り${state.photosLeft}枚`);
   else if (state.photosMissing) lines.push(`まだ届いていない写真：${state.photosMissing}枚（撮った端末で「にっき」を開くと届きます）`);
+  if (state.moveLeft) lines.push(`写真をGoogleドライブへ写しています：残り${state.moveLeft}個`);
+  if (state.driveLost) lines.push("Googleドライブの接続が切れています。設定の「写真の容量」から、つなぎ直してください。");
   if (state.unreadable) lines.push(`読めないものが${state.unreadable}件ありました。`);
   $("sync-state").textContent = lines.join("\n");
   $("sync-error").textContent = phase === "loading" ? "確認しています…" : state.lost && phase === "off" ? "ログインが切れました。もう一度ログインすると、続きから同期します。" : state.error;

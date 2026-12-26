@@ -3,7 +3,7 @@ import { hasSynced, fetchFull } from "./sync.js";
 import { startSyncUi, renderSync } from "./syncui.js";
 import { state as syncState, unsent as findUnsent } from "./sync.js";
 import { addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
-import { startStorageUi, refreshStorage } from "./storageui.js";
+import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./storageui.js";
 import { guard } from "./rescue.js";
 import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
@@ -1570,7 +1570,7 @@ $("open-settings").addEventListener("click", () => $("settings").showModal());
 $("open-look").addEventListener("click", () => $("look-page").showModal());
 $("open-backup").addEventListener("click", () => $("backup-page").showModal());
 $("open-sync").addEventListener("click", openSync);
-startStorageUi();
+startStorageUi(toast);
 
 /* ---------- 控え（日記と写真を1つの ZIP にする） ---------- */
 
@@ -1893,7 +1893,8 @@ load().then(async (ok) => {
   await takeShared();
   await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
-  await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed: watchUnsent });
+  await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); },
+    driveLinked() { openStorage(); toast("Googleドライブにつながりました。写真を写し始めます"); }, driveFailed(why) { openStorage(); toast(why); } });
 }).catch(console.error);
 
 // 手元で直しているときは古いファイルが出ないよう登録しない（試すときは ?sw を付ける）

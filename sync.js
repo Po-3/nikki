@@ -4,6 +4,7 @@
 // - 送る前に端末で暗号化する。クラウドから見えるのは、件数・大きさ・変えた時刻だけ
 import * as db from "./db.js";
 import * as box from "./crypto.js";
+import * as drive from "./drive.js";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { imageType, sizeOf, usage, limitBytes, oldestSeen, forgetSeen } from "./photos.js";
 
@@ -13,7 +14,7 @@ const TRACK_KEY = "nikki-sync-user";
 const BUCKET = "nikki-photos";
 
 /** phase: loading（確認中）/ off（ログインしていない）/ setup（合言葉を決める）/ locked（合言葉を入れる）/ on（同期中） */
-export const state = { phase: "loading", email: "", running: false, okAt: 0, error: "", pending: 0, photosLeft: 0, photosMissing: 0, unreadable: 0, waiting: 0, lost: false };
+export const state = { phase: "loading", email: "", running: false, okAt: 0, error: "", pending: 0, photosLeft: 0, photosMissing: 0, unreadable: 0, waiting: 0, lost: false, driveLost: false, moveLeft: 0 };
 let hooks = { changed() {}, pulled() {}, photo() {} };
 const set = (patch) => { Object.assign(state, patch); hooks.changed(); };
 
@@ -40,10 +41,12 @@ const loadLibrary = () => library ??= new Promise((resolve, reject) => {
 
 async function connect() {
   await loadLibrary();
-  client ??= self.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  if (client) return client;
+  client = self.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
     auth: { storageKey: AUTH_KEY, detectSessionInUrl: false },
     global: { fetch: (url, init = {}) => fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(90000) }) },
   });
+  drive.use(async () => (await client.auth.getSession()).data.session?.access_token ?? "");
   return client;
 }
 
@@ -59,6 +62,8 @@ function errorText(e) {
   if (code === "otp_expired") return "このリンクは期限切れか、使用済みです。メールを送り直してください。";
   if (code === "otp_disabled" || code === "signup_disabled" || /signups? not allowed/i.test(m)) return "このメールアドレスは登録されていません。";
   if (code === "over_email_send_rate_limit" || /rate limit/i.test(m)) return "メールを続けて送れる数を超えました。時間をおいてお試しください。";
+  if (code === "storageQuotaExceeded") return "Googleの空きが足りません。";
+  if (/^drive/.test(m)) return "Googleドライブとうまくやりとりできませんでした。あとで自動でやり直します。";
   if (code === "42P01" || code === "PGRST205" || /bucket not found/i.test(m)) return "クラウド側の準備がまだです（nikki_sync.sql の実行が必要です）。";
   if (code === "42501" || /row-level security|permission denied/i.test(m)) return "クラウド側で、読み書きが許可されていません。";
   if (/quota|exceeded|too large/i.test(m)) return "クラウドの空きが足りないか、写真が大きすぎます。";
@@ -114,6 +119,7 @@ export async function signOut() {
   // 圏外だと長く待つことがあるので、待つのは少しだけ。ログインの情報はこちらでも消す
   if (old) await Promise.race([old.auth.signOut({ scope: "local" }).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
   old?.auth.stopAutoRefresh();
+  drive.forget();
   write(AUTH_KEY, null);
 }
 
@@ -193,12 +199,11 @@ export const deleteCloud = () => say(async () => {
   await navigator.locks.request("nikki-sync", () => navigator.locks.request("nikki-photos", async () => {
     if (state.phase === "on") await bringBack();
     must(await client.from("nikki_items").delete().eq("user_id", uid));
-    for (;;) {
-      const files = must(await client.storage.from(BUCKET).list(uid, { limit: 500 }));
-      if (!files.length) break;
-      const gone = must(await client.storage.from(BUCKET).remove(files.map((f) => `${uid}/${f.name}`)));
-      if (!gone.length) throw new Error("写真を消せませんでした。");
+    if (await drive.ready()) {
+      await drive.remove([...(await drive.all()).keys()]);
+      await drive.disconnect();
     }
+    await emptyOld();
     must(await client.from("nikki_keys").delete().eq("user_id", uid));
     await db.clearSync();
     write(TRACK_KEY, null);
@@ -336,14 +341,56 @@ let photosAgain = false;
 let checkSize = true; // 使っている量が変わったので、上限を超えていないか確かめる
 export const sizeChanged = () => { checkSize = true; };
 
+/* 写真の置き場所は Google ドライブ。つないでいないときや切れたときは、前からの置き場所（Supabase）を使う。
+   前の版の端末が前の置き場所へ送ることもあるので、読むときは両方を見る */
+
+async function oldGet(file) {
+  const { data, error } = await client.storage.from(BUCKET).download(`${uid}/${file}`);
+  if (!error) return data;
+  const status = Number(error.status ?? error.statusCode ?? error.originalError?.status);
+  if (status === 404 || status === 400) return null;
+  throw error;
+}
+async function oldFiles() {
+  const out = new Map();
+  for (;;) {
+    const page = must(await client.storage.from(BUCKET).list(uid, { limit: 1000, offset: out.size, sortBy: { column: "name", order: "asc" } }));
+    const before = out.size;
+    for (const f of page) out.set(f.name, f.metadata?.size);
+    if (out.size === before) return out;
+  }
+}
+async function oldRemove(names) {
+  for (let i = 0; i < names.length; i += 200) must(await client.storage.from(BUCKET).remove(names.slice(i, i + 200).map((n) => `${uid}/${n}`)));
+}
+async function emptyOld() {
+  for (;;) {
+    const names = [...(await oldFiles()).keys()];
+    if (!names.length) return;
+    await oldRemove(names);
+    if ((await oldFiles()).size >= names.length) throw new Error("写真を消せませんでした。");
+  }
+}
+
+async function driveReady() {
+  const on = await drive.ready();
+  if (state.driveLost !== drive.lost) set({ driveLost: drive.lost });
+  return on;
+}
+const cloudGet = async (file) => ((await driveReady()) ? await drive.get(file) : null) ?? oldGet(file);
+async function cloudPut(file, blob) {
+  if (await driveReady()) return drive.put(file, blob);
+  must(await client.storage.from(BUCKET).upload(`${uid}/${file}`, blob, { upsert: true, contentType: "application/octet-stream" }));
+}
+async function cloudRemove(files) {
+  if (await driveReady()) await drive.remove(files);
+  await oldRemove(files);
+}
+
 /** クラウドに無ければ null */
 async function download(name, end) {
-  const { data, error } = await client.storage.from(BUCKET).download(`${uid}/${name}${end}`);
-  if (error) {
-    const status = Number(error.status ?? error.statusCode ?? error.originalError?.status);
-    if (status === 404 || status === 400) return null;
-    throw error;
-  }
+  const data = await cloudGet(name + end);
+  if (!data) return null;
   const bytes = await box.decryptBytes(keys, name + end, new Uint8Array(await data.arrayBuffer()));
   return new Blob([bytes], { type: imageType(bytes) });
 }
@@ -357,7 +404,7 @@ async function sendPhoto(id) {
   // 小さい版があれば大きい版も必ずある、という順に送る
   if (p.full) for (const [end, blob] of [[".f", p.full], [".t", p.thumb]]) {
     const body = new Blob([await box.encryptBytes(keys, name + end, new Uint8Array(await blob.arrayBuffer()))]);
-    must(await client.storage.from(BUCKET).upload(`${uid}/${name}${end}`, body, { upsert: true, contentType: "application/octet-stream" }));
+    await cloudPut(name + end, body);
   }
   await db.setSync(flag(id), true);
   return true;
@@ -394,23 +441,80 @@ export async function fetchFull(id, keep) {
 
 /** クラウドに預けてある写真のファイル。名前 → 大きさ */
 async function cloudFiles() {
-  const out = new Map();
-  for (;;) {
-    const page = must(await client.storage.from(BUCKET).list(uid, { limit: 1000, offset: out.size, sortBy: { column: "name", order: "asc" } }));
-    const before = out.size;
-    for (const f of page) out.set(f.name, f.metadata?.size);
-    if (out.size === before) return out;
-  }
+  const out = await oldFiles();
+  if (await driveReady()) for (const [name, f] of await drive.all()) out.set(name, f.size);
+  return out;
 }
 
-/** クラウドで写真が使っている量。使えないときは null */
+/** クラウドで写真が使っている量 { old, drive, space, copied }。ドライブにつないでいなければ drive は null。調べられないときは null */
 export async function cloudUsage() {
   if (state.phase !== "on" || navigator.onLine === false) return null;
   try {
     if (!(await alive())) return null;
-    return [...(await cloudFiles()).values()].reduce((n, size) => n + (size ?? 0), 0);
+    drive.recheck();
+    const old = await oldFiles();
+    const sum = (sizes) => sizes.reduce((n, size) => n + (size ?? 0), 0);
+    const out = { old: sum([...old.values()]), drive: null, space: null, copied: false };
+    if (!(await driveReady())) return out;
+    const there = await drive.all(true);
+    out.drive = sum([...there.values()].map((f) => f.size));
+    out.copied = [...old].every(([name, size]) => there.get(name)?.size === size);
+    out.space = await drive.space();
+    return out;
   } catch (e) { console.error(e); return null; }
 }
+
+/* ---------- 前の置き場所からドライブへ移す ---------- */
+
+const MOVE_KEY = "nikki-drive-move"; // ドライブにつないだ端末だけが移す（2台で同時にやらないように）
+
+/** まだドライブに無いものを写す。前の置き場所の分は消さない。途中で切れても、次は残りから */
+async function copyToDrive() {
+  if (!read(MOVE_KEY) || !(await driveReady())) return;
+  const [old, there] = [await oldFiles(), await drive.all(true)];
+  const jobs = [...old].filter(([name, size]) => there.get(name)?.size !== size).map(([name]) => name);
+  let left = jobs.length, failed = null;
+  set({ moveLeft: left });
+  await inThrees(jobs, async (name) => {
+    if (state.phase !== "on") return false;
+    try {
+      const blob = await oldGet(name);
+      if (blob) await drive.put(name, blob, true);
+    } catch (e) {
+      failed ??= e;
+      return isNetwork(e) ? false : undefined;
+    }
+    set({ moveLeft: --left });
+  });
+  if (failed) throw failed;
+  if (state.phase === "on") write(MOVE_KEY, null);
+}
+
+/** 前の置き場所を空にする。1つずつ、ドライブに同じ大きさであると確かめてから */
+export const clearOld = () => say(async () => {
+  if (!(await alive())) return "ログインし直してください。";
+  return navigator.locks.request("nikki-photos", async () => {
+    if (!(await driveReady())) return "Googleドライブにつながっていません。";
+    const there = await drive.all(true);
+    const old = [...await oldFiles()];
+    if (old.some(([name, size]) => there.get(name)?.size !== size)) { write(MOVE_KEY, true); syncPhotos(); return "まだドライブに写していない写真があります。写し終わってから、もう一度お試しください。"; }
+    await oldRemove(old.map(([name]) => name));
+  });
+});
+
+/** Google の画面から戻ってきたあと */
+const finishDrive = (back) => say(async () => {
+  if (back.error) return back.error === "access_denied" ? "Googleドライブにつなぐのを、やめました。" : "Googleドライブにつなげませんでした。";
+  if (!(await alive())) return "先に、同期にログインしてください。";
+  try { await drive.finish(back); } catch (e) {
+    if (e.code === "scope") return "ドライブを使う許可に印が付いていませんでした。もう一度つないで、印を付けてください。";
+    if (e.code || e.status) return `Googleドライブにつなげませんでした（${e.code ?? e.status}）。もう一度お試しください。`;
+    throw e;
+  }
+  write(MOVE_KEY, true);
+  set({ driveLost: false });
+  hooks.driveLinked?.();
+});
 
 /** 上限を超えていたら、長く見ていない写真から大きい版を外す。クラウドに同じ大きさであると確かめたものだけ */
 async function trim() {
@@ -456,7 +560,7 @@ async function syncPhotos() {
         const jobs = [...used].filter((id) => !have.has(id) || !up.has(id));
         let left = jobs.length, missing = 0;
         set({ photosLeft: left });
-        if (left) checkSize = true;
+        if (left) { checkSize = true; drive.recheck(); } // 別の端末がドライブにつないだかもしれない
         let bytes = left ? (await usage()).bytes : 0;
         let failed = null;
         await inThrees(jobs, async (id) => {
@@ -484,10 +588,11 @@ async function syncPhotos() {
         for (let i = 0; i < gone.length; i += 100) {
           const part = gone.slice(i, i + 100);
           const names = await Promise.all(part.map(cloudName));
-          must(await client.storage.from(BUCKET).remove(names.flatMap((n) => [`${uid}/${n}.t`, `${uid}/${n}.f`])));
+          await cloudRemove(names.flatMap((n) => [n + ".t", n + ".f"]));
           await db.removeSync(part.map(flag));
         }
       } while (photosAgain);
+      await copyToDrive();
       if (checkSize) { checkSize = false; await trim(); }
     });
   } catch (e) {
@@ -535,12 +640,13 @@ export async function start(given) {
   // 開いたとき・戻ったときに取り込み、離れるときは待たずに送る
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { if (timer) { clearTimeout(timer); timer = 0; syncNow(); } }
-    else if (state.pending || state.photosLeft || state.error || Date.now() - state.okAt > 15000) { tries = 0; syncNow(); }
+    else if (drive.recheck(), state.pending || state.photosLeft || state.error || Date.now() - state.okAt > 15000) { tries = 0; syncNow(); }
   });
   addEventListener("online", () => { tries = 0; syncNow(); });
 
   const key = await db.getSync("key");
   if (key) write(TRACK_KEY, key.uid); // 控えを取り続ける（ログアウト中に消したものも、次に送れるように）
+  const google = drive.takeReturn();
   const back = new URLSearchParams(location.hash.slice(1)); // メールのリンクをそのまま開いて戻ってきたとき
   if (back.get("access_token") && back.get("refresh_token")) {
     history.replaceState(null, "", location.pathname);
@@ -554,7 +660,12 @@ export async function start(given) {
   if (!account?.uid) return set({ phase: "off" });
   uid = account.uid;
   set({ email: account.email, pending: await db.count("outbox") });
-  if (await useStoredKey()) { set({ phase: "on" }); syncNow(); return; }
+  if (await useStoredKey()) {
+    set({ phase: "on" });
+    if (google) { const failed = await finishDrive(google); if (failed) hooks.driveFailed?.(failed); }
+    syncNow();
+    return;
+  }
   // 合言葉を入れる前に閉じていた
   const failed = await say(async () => { if (await alive()) set({ phase: (await fetchKeyRow()) ? "locked" : "setup" }); });
   if (failed) { uid = ""; set({ phase: "off", error: failed }); }
