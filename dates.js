@@ -25,11 +25,16 @@ export const addDays = (key, n) => {
 
 export const weekStart = (key) => addDays(key, -fromKey(key).getDay());
 
+/** 年を付けない「12月3日(日)」 */
+export const dayText = (key) => {
+  const d = fromKey(key);
+  return `${d.getMonth() + 1}月${d.getDate()}日(${WEEKDAYS[d.getDay()]})`;
+};
+
 /** 今年なら「12月3日(日)」、ほかの年なら「2025年12月3日(水)」 */
 export const formatDate = (key) => {
-  const d = fromKey(key);
-  const year = d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`;
-  return `${year}${d.getMonth() + 1}月${d.getDate()}日(${WEEKDAYS[d.getDay()]})`;
+  const year = fromKey(key).getFullYear();
+  return (year === new Date().getFullYear() ? "" : `${year}年`) + dayText(key);
 };
 
 export const isDateKey = (s) =>
@@ -44,6 +49,13 @@ export const leadingTime = (text) => {
   let h = Number(m[2]);
   if (m[1]) h = h % 12 + (m[1].toUpperCase() === "PM" ? 12 : 0);
   const time = `${pad(h)}:${pad(m[3] ?? m[4])}`;
+  return isTime(time) ? time : null;
+};
+
+/** 欄に打った時刻（「1305」「905」「13:05」、時だけの「13」）を "13:05" の形で返す。読めなければ null */
+export const typedTime = (text) => {
+  const m = text.match(/^(\d{1,2}):(\d{2})$/) ?? text.match(/^(\d{1,2})(\d{2})$/) ?? text.match(/^(\d{1,2})()$/);
+  const time = m && `${pad(m[1])}:${pad(m[2] || 0)}`;
   return isTime(time) ? time : null;
 };
 

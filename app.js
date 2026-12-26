@@ -1,20 +1,25 @@
 import * as db from "./db.js";
-import { hasSynced } from "./sync.js";
+import { hasSynced, fetchFull } from "./sync.js";
 import { startSyncUi, renderSync } from "./syncui.js";
-import { addPhoto, thumbImage, sweep, arrived } from "./photos.js";
+import { addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
+import { startStorageUi, refreshStorage } from "./storageui.js";
+import { guard } from "./rescue.js";
 import { toWords, matches, hitRanges } from "./search.js";
-import { setIndex, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
+import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { makeZip, readZip } from "./zip.js";
-import { WEEKDAYS, toKey, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, isDateKey, isTime, leadingTime } from "./dates.js";
+import { WEEKDAYS, toKey, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
 
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = "nikki-draft";
 const DRAFT_PHOTOS_KEY = "nikki-draft-photos";
 const DRAFT_WHEN_KEY = "nikki-draft-when";
+const DRAFT_LOST_KEY = "nikki-draft-lost";
+const EDIT_KEY = "nikki-edit";
 
 let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h }], fixes: [{ from, to, kept }], createdAt, updatedAt }
 let trips = [];            // まとめ { id, title, start, end, updatedAt }。日記とは日付だけでつながる
-let spots = [];            // 場所の名前（形は spots.js を参照）
+let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
+let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
 let selected = todayKey(); // 表示している日
 let lastToday = selected;
 let loaded = false;        // 保存してある日記を読み終えたか
@@ -232,7 +237,7 @@ function renderTimeline(addedId) {
     const empty = el("p", "empty", message);
     empty.style.whiteSpace = "pre-line";
     $("timeline").replaceChildren(...chips, empty);
-    if (loaded && !entries.length && !trips.length && !spots.length) {
+    if (loaded && !entries.length && !trips.length && !savedSpots.length) {
       const login = button("text", "", openSync);
       login.textContent = "ログインして引き継ぐ";
       const move = button("text", "", () => $("import-file").click());
@@ -264,6 +269,7 @@ function renderTimeline(addedId) {
 }
 
 function render(addedId) {
+  updateSpots();
   const today = selected === todayKey();
   // 今年でなければ、年は小さく上に添える（狭い画面でも日付が欠けないように）
   const [, year, day] = formatDate(selected).match(/^(\d+年)?(.+)$/);
@@ -411,27 +417,56 @@ async function addPhotosTo(tray, files) {
 }
 
 let viewerUrls = [];
+let viewerWatch = null;
 async function openViewer(photos, index) {
   const track = $("viewer-track");
   const images = photos.map((_, i) => { const img = el("img"); img.alt = `写真${i + 1}`; return img; });
+  const urls = viewerUrls = [];
+  const closed = () => urls !== viewerUrls;
+  const show = (i, blob) => { const url = URL.createObjectURL(blob); urls.push(url); images[i].src = url; };
+  const small = new Set(); // 小さい版しか無い写真
+  const notes = new Map();
+  let current = index;
+  const renderNote = () => { $("viewer-note").textContent = notes.get(current) ?? ""; };
+  /** 見ている写真だけ、大きい版をクラウドから取り寄せる */
+  const enlarge = async (i) => {
+    renderNote();
+    if (i !== current || !small.delete(i)) return;
+    notes.set(i, "大きい写真を取り寄せています…");
+    renderNote();
+    const { blob, reason } = await fetchFull(photos[i].id, true);
+    if (closed()) return;
+    if (blob) { show(i, blob); notes.delete(i); }
+    else { notes.set(i, reason); small.add(i); } // ほかの写真を見てから戻ると、もう一度試す
+    renderNote();
+  };
   track.replaceChildren(...images);
+  renderNote();
   $("viewer").showModal();
   track.scrollLeft = track.clientWidth * index;
-  const urls = viewerUrls = [];
+  viewerWatch = new IntersectionObserver((seen) => {
+    for (const { isIntersecting, target } of seen) {
+      if (!isIntersecting) continue;
+      current = images.indexOf(target);
+      markSeen(photos[current].id);
+      enlarge(current);
+    }
+  }, { root: track, threshold: 0.6 });
+  images.forEach((img) => viewerWatch.observe(img));
   // 押した写真から先に読み込む
   const order = photos.map((_, i) => i).sort((a, b) => Math.abs(a - index) - Math.abs(b - index));
   for (const i of order) {
     const photo = await db.get("photos", photos[i].id).catch(console.error);
-    if (urls !== viewerUrls) return;
-    if (!photo) continue;
-    const url = URL.createObjectURL(photo.full);
-    urls.push(url);
-    images[i].src = url;
+    if (closed()) return;
+    if (!photo) { notes.set(i, "この写真は、まだ届いていません。"); renderNote(); continue; }
+    show(i, photo.full ?? photo.thumb);
+    if (!photo.full) { small.add(i); enlarge(i); }
   }
 }
 $("viewer").addEventListener("close", () => {
   viewerUrls.forEach((u) => URL.revokeObjectURL(u));
   viewerUrls = [];
+  viewerWatch?.disconnect();
   $("viewer-track").replaceChildren();
 });
 
@@ -459,9 +494,8 @@ function renderWhen() {
   $("draft-when").hidden = !when;
   if (!when) return;
   const { date, time } = draftPlace();
-  $("draft-when-text").textContent = `${date === selected ? "" : `${formatDate(date)} `}${time} に記録`;
-  if ($("draft-time").value !== time) $("draft-time").value = time;
-  $("when-now").hidden = time === nowTime() && (date === todayKey() || date === selected);
+  $("draft-date").textContent = date === selected ? "" : formatDate(date);
+  if (document.activeElement !== $("draft-time")) $("draft-time").value = time; // 打っている途中の数字は書き換えない
 }
 
 /** 書き始め。まだ何も書いていなければ、押し直すたびにその時刻にする */
@@ -471,6 +505,7 @@ function startWriting() {
 }
 function stopWriting() {
   when = null;
+  setWide(false);
   renderWhen();
 }
 function pickTime(time) {
@@ -485,28 +520,68 @@ $("composer").addEventListener("focusout", (e) => {
   // 何も書かずに離れたら片付ける。写真を選びに行っただけのときは残す
   if (document.hasFocus() && !$("composer").contains(e.relatedTarget) && draftEmpty()) stopWriting();
 });
-$("draft-time").addEventListener("click", () => { try { $("draft-time").showPicker(); } catch { /* 欄に直接入れられる */ } });
-$("draft-time").addEventListener("change", (e) => { if (isTime(e.target.value.slice(0, 5))) pickTime(e.target.value.slice(0, 5)); else renderWhen(); });
-$("when-back").addEventListener("click", () => {
-  const [h, m] = draftPlace().time.split(":").map(Number);
-  const t = Math.max(0, h * 60 + m - 5); // 0時より前へは戻さない（日付が変わってしまうため）
-  pickTime(`${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
+
+/* 時刻の欄。押したらその場で数字を打つ（「1305」「905」「13:05」のどれでもよい） */
+const timeBox = $("draft-time");
+let timeBefore = "";
+let justFocused = false;
+timeBox.addEventListener("focus", () => { timeBefore = timeBox.value; justFocused = true; timeBox.select(); });
+// 押して入ったときは全部選んで、そのまま打ち直せるようにする。もう一度押せば、直したい数字の所に入れる
+timeBox.addEventListener("click", () => { if (justFocused) timeBox.select(); justFocused = false; });
+timeBox.addEventListener("input", () => {
+  justFocused = false;
+  const typed = timeBox.value.normalize("NFKC");
+  const time = typedTime(typed);
+  if (/^\d{4}$/.test(typed) && time) timeBox.value = time;
+  timeBox.setAttribute("aria-invalid", typed.length >= 4 && !time);
+  if (time && typed.length >= 4) pickTime(time);
+});
+/** 打ち終えた時刻を使う。時刻として読めなければ、前の時刻に戻す */
+function takeTypedTime() {
+  const text = timeBox.value.trim();
+  const time = typedTime(text.normalize("NFKC"));
+  timeBox.removeAttribute("aria-invalid");
+  if (time && time !== draftPlace().time) pickTime(time);
+  if (!time && text) toast("時刻は「1305」や「13:05」のように入れてください。");
+}
+timeBox.addEventListener("blur", () => { if (timeBox.value !== timeBefore) takeTypedTime(); renderWhen(); if (when) timeBox.value = draftPlace().time; });
+timeBox.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault(); // 日記を送らずに、文章へ戻る
+  $("draft").focus();
 });
 $("when-now").addEventListener("click", () => {
   when = clockNow();
   if (leadingTime($("draft").value)) when.picked = when.time;
+  timeBox.value = timeBefore = when.time;
+  timeBox.removeAttribute("aria-invalid");
   renderWhen();
   keepDraft();
 });
-for (const id of ["when-back", "when-now"]) $(id).addEventListener("pointerdown", (e) => e.preventDefault()); // キーボードを閉じない
+$("when-now").addEventListener("pointerdown", (e) => e.preventDefault()); // キーボードを閉じない
 setInterval(() => { if (when && !document.hidden) renderWhen(); }, 15000);
 
 function fitDraft() {
   const t = $("draft");
   t.style.height = "auto";
-  t.style.height = t.scrollHeight + "px";
+  const wide = document.documentElement.classList.contains("wide");
+  t.style.height = wide ? "" : t.scrollHeight + "px";
+  $("draft-wide").hidden = !wide && t.scrollHeight < 120; // 4行を超えたら出す
   $("send").disabled = addingPhotos > 0 || (!t.value.trim() && !draftPhotos.list.length);
 }
+
+/* 長い文でも読み返しやすいように、書く欄を画面いっぱいに広げる・キーボードを閉じる */
+function setWide(on) {
+  document.documentElement.classList.toggle("wide", on);
+  $("draft-wide").textContent = on ? "縮める" : "広げる";
+  $("draft-wide").setAttribute("aria-pressed", on);
+  fitDraft();
+  $("draft").scrollTop = $("draft").scrollHeight;
+}
+$("draft-wide").addEventListener("click", () => setWide(!document.documentElement.classList.contains("wide")));
+$("draft-hide").addEventListener("click", () => $("draft").blur());
+$("edit-hide").addEventListener("click", () => $("edit-text").blur());
+for (const id of ["draft-wide", "draft-hide", "edit-hide"]) $(id).addEventListener("pointerdown", (e) => e.preventDefault());
 
 // 写真を選んでいる間などに Android がアプリを終わらせても、書きかけが残るようにする
 function keepDraft() {
@@ -523,6 +598,8 @@ $("draft").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) $("composer").requestSubmit();
 });
 
+const draftGuard = guard($("draft"), $("draft-rescue"), DRAFT_LOST_KEY);
+
 // ボタンを押してもキーボードを閉じない
 $("send").addEventListener("pointerdown", (e) => e.preventDefault());
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
@@ -534,6 +611,7 @@ $("composer").addEventListener("submit", async (e) => {
   const text = raw.trim();
   const photos = draftPhotos.list;
   if ((!text && !photos.length) || sending || addingPhotos) return;
+  if (document.activeElement === timeBox && timeBox.value !== timeBefore) takeTypedTime();
   sending = true;
   const now = Date.now();
   const tagged = takeTags(text);
@@ -544,9 +622,10 @@ $("composer").addEventListener("submit", async (e) => {
   sending = false;
   if (!ok) return;
   entries.push(entry);
-  if ($("draft").value === raw) $("draft").value = "";
+  if ($("draft").value === raw) { $("draft").value = ""; draftGuard.start(""); }
   draftPhotos.set(draftPhotos.list.filter((p) => !photos.includes(p)));
   if (draftEmpty()) when = null;
+  setWide(false);
   renderWhen();
   keepDraft();
   addSpots(added);
@@ -558,7 +637,8 @@ $("composer").addEventListener("submit", async (e) => {
 
 /* ---------- 直す・消す ---------- */
 
-const editPhotos = photoTray($("edit-photos"), () => {});
+const editPhotos = photoTray($("edit-photos"), () => keepEdit());
+const editGuard = guard($("edit-text"), $("edit-rescue"));
 let editFinished = true; // 保存か削除で閉じたか
 
 const editState = () => JSON.stringify([$("edit-date").value, $("edit-time").value, $("edit-text").value, editPhotos.list.map((p) => p.id)]);
@@ -576,8 +656,44 @@ function openEditor(entry) {
   editPhotos.set(entry.photos);
   editBefore = editState();
   editFinished = false;
+  editGuard.start(entry.text);
   $("editor").showModal();
 }
+
+/* 直しかけの内容。直している途中でアプリが終わっても、次に開いたときに戻せるように控えておく */
+function keepEdit() {
+  if (editFinished) return;
+  try {
+    if (editState() === editBefore) localStorage.removeItem(EDIT_KEY);
+    else localStorage.setItem(EDIT_KEY, JSON.stringify({ id: editingId, date: $("edit-date").value, time: $("edit-time").value, text: $("edit-text").value, photos: editPhotos.list }));
+  } catch { /* 控えられなくても直せる */ }
+}
+const dropEdit = () => { try { localStorage.removeItem(EDIT_KEY); } catch { /* 控えなし */ } };
+const keptEdit = () => { try { return JSON.parse(localStorage.getItem(EDIT_KEY)); } catch { return null; } };
+$("edit-form").addEventListener("input", keepEdit);
+
+function resumeEdit(kept) {
+  const entry = entries.find((x) => x.id === kept.id);
+  if (!entry) return;
+  openEditor(entry);
+  $("edit-date").value = kept.date;
+  $("edit-time").value = kept.time;
+  $("edit-text").value = kept.text;
+  editWritten = leadingTime(kept.text);
+  editGuard.start(kept.text);
+  editPhotos.set(kept.photos);
+  keepEdit();
+}
+/** 開いたときに、保存していない直しかけが残っていれば知らせる */
+function offerKeptEdit() {
+  const kept = keptEdit();
+  const entry = kept && entries.find((x) => x.id === kept.id);
+  if (!entry) return kept && dropEdit();
+  $("resume").querySelector("p").textContent = `「${(kept.text || entry.text).replace(/\s+/g, " ").trim().slice(0, 60)}」\n${formatDate(kept.date)} ${kept.time}`;
+  $("resume").showModal();
+}
+$("resume-yes").addEventListener("click", () => { const kept = keptEdit(); $("resume").close(); if (kept) resumeEdit(kept); });
+$("resume-no").addEventListener("click", () => { dropEdit(); $("resume").close(); });
 
 // 先頭の時刻を書き直したら、時刻の欄も合わせる
 $("edit-text").addEventListener("input", () => {
@@ -602,6 +718,7 @@ $("edit-form").addEventListener("submit", async (e) => {
   if (!(await attempt(() => db.putAll({ entries: [updated], spots: added })))) return;
   entries = merge(entries, [updated]);
   editFinished = true;
+  dropEdit();
   $("editor").close();
   addSpots(added);
   if (!document.querySelector("dialog[open]")) selected = updated.date;
@@ -614,6 +731,7 @@ $("edit-delete").addEventListener("click", async () => {
   if (!entry || !(await attempt(() => db.remove("entries", entry.id)))) return;
   entries = entries.filter((x) => x.id !== entry.id);
   editFinished = true;
+  dropEdit();
   $("editor").close();
   refresh();
   toast("削除しました", "元に戻す", async () => {
@@ -628,7 +746,7 @@ $("edit-cancel").addEventListener("click", () => $("editor").close());
 
 // Android の「戻る」でうっかり閉じても、直しかけの内容に戻れるようにする
 $("editor").addEventListener("close", () => {
-  if (editFinished || editState() === editBefore) return;
+  if (editFinished || editState() === editBefore) return dropEdit();
   toast("保存せずに閉じました", "編集に戻る", () => $("editor").showModal());
 });
 
@@ -687,9 +805,11 @@ $("month").addEventListener("click", (e) => { if (e.target === $("month") && e.c
 
 const rangeText = (t) => {
   const days = dayNumber(t.start, t.end);
-  const from = [formatDate(t.start), t.startTime].filter(Boolean).join(" ");
+  const year = (key) => `${key.slice(0, 4)}年`;
+  const from = [year(t.start) + dayText(t.start), t.startTime].filter(Boolean).join(" ");
   if (days === 1) return from + (t.endTime ? `〜${t.endTime}` : "");
-  return `${from}〜${[formatDate(t.end), t.endTime].filter(Boolean).join(" ")}・${days}日間`;
+  const to = (year(t.end) === year(t.start) ? "" : year(t.end)) + dayText(t.end); // 年をまたぐ旅だけ、終わりにも年を付ける
+  return `${from}〜${[to, t.endTime].filter(Boolean).join(" ")}・${days}日間`;
 };
 /** 出発・帰宅の時刻が決めてあれば、その前後の日記は含めない */
 const inTrip = (t, e) => t.start <= e.date && e.date <= t.end &&
@@ -1013,10 +1133,22 @@ function renderFixes() {
 const newSpot = (name) => ({ id: newId(), name, aliases: [], excluded: [], updatedAt: Date.now() });
 
 function setSpots(next) {
-  spots = next;
-  setIndex(spots);
+  savedSpots = next;
+  spotsFrom = null;
+  updateSpots();
 }
-const addSpots = (added) => { if (added.length) setSpots([...spots, ...added]); };
+const addSpots = (added) => { if (added.length) setSpots([...savedSpots, ...added]); };
+
+/** 日記かスポットが変わっていたら、場所の名前を見つけ直す */
+let spotsFrom = null, spotsCount = 0;
+function updateSpots() {
+  if (spotsFrom === entries && spotsCount === entries.length) return;
+  spotsFrom = entries;
+  spotsCount = entries.length;
+  const shown = savedSpots.filter((s) => !s.hidden);
+  setIndex(shown);
+  spots = [...shown, ...findAuto(entries, savedSpots)];
+}
 
 /** 書いたあとに、登録したことや何回目かを知らせる */
 function announceSpots(entry, added) {
@@ -1106,7 +1238,7 @@ function renderSpots() {
     if (found?.hits.length && !found.named) box.append(hitNote(found));
     row.append(box, el("b", "", `${days.length}回`));
     return row;
-  }) : [el("p", "", words.length ? "当てはまるスポットはありません。" : "日記に「@箱根湯本駅」のように書くと、その場所が登録されます。")]));
+  }) : [el("p", "", words.length ? "当てはまるスポットはありません。" : "日記に駅・公園・お店などの名前を書くと、自動でここに並びます。「@箱根湯本駅」のように書けば、どんな名前でも登録できます。")]));
   return list.length;
 }
 
@@ -1118,6 +1250,7 @@ function renderSpot() {
   const today = todayKey();
   const days = visitDays(spot, entries, today);
   $("spot-title").textContent = spot.name;
+  $("spot-auto").hidden = !spot.auto;
   const fact = (label, value, note) => {
     const box = el("div");
     const dd = el("dd", "", value);
@@ -1158,9 +1291,10 @@ function renderSpot() {
 }
 
 async function updateSpot(spot) {
-  const next = { ...spot, updatedAt: stamp(spot) };
+  const { auto, ...rest } = spot; // 自動で見つけたものは、手を加えたときに登録する
+  const next = { ...rest, updatedAt: stamp(spot) };
   if (!(await attempt(() => db.put("spots", next)))) return false;
-  setSpots(spots.map((s) => (s.id === next.id ? next : s)));
+  setSpots(merge(savedSpots, [next]));
   refresh();
   return true;
 }
@@ -1189,7 +1323,7 @@ $("spot-form").addEventListener("submit", async (e) => {
   if (!$("spot-name").value.trim()) return toast("名前を入れてください。");
   if ([name, ...aliases].some((n) => [...n].length < MIN_NAME)) return toast(`名前は${MIN_NAME}文字以上にしてください。`);
   if (!spot) { $("spot-editor").close(); return toast("このスポットは、ほかの端末で削除されました。"); }
-  const taken = [name, ...aliases].map(findByName).find((s) => s && s.id !== spot.id);
+  const taken = [name, ...aliases].map(findByName).find((s) => s && !s.auto && s.id !== spot.id);
   if (taken) return toast(`その名前は「${taken.name}」で使われています。`);
   // 名前を変えたことで、つながっていた日記が外れてしまうなら、前の名前も呼び方として残す
   if (name !== spot.name && !aliases.includes(spot.name)) {
@@ -1199,19 +1333,29 @@ $("spot-form").addEventListener("submit", async (e) => {
   if (await updateSpot({ ...spot, name, aliases })) $("spot-editor").close();
 });
 
-$("spot-delete").addEventListener("click", async () => {
-  const spot = spots.find((s) => s.id === spotId);
-  if (!spot || !(await attempt(() => db.remove("spots", spot.id)))) return;
-  setSpots(spots.filter((s) => s.id !== spot.id));
-  $("spot-editor").close();
+/** 場所の一覧から外す。日記に名前があればまた見つかるので、「場所ではない」という控えを残す */
+async function dropSpot(spot, message) {
+  const hidden = { id: spot.id, name: spot.name, aliases: [], excluded: [], hidden: true, updatedAt: stamp(spot) };
+  if (!(await attempt(() => db.put("spots", hidden)))) return;
+  setSpots(merge(savedSpots, [hidden]));
+  if ($("spot-editor").open) $("spot-editor").close();
   if ($("spot").open) $("spot").close();
   refresh();
-  toast("スポットを削除しました。日記は残っています。", "元に戻す", async () => {
-    const back = revived(spot);
-    if (!(await attempt(() => db.put("spots", back)))) return;
-    setSpots(merge(spots, [back]));
+  toast(message, "元に戻す", async () => {
+    const { auto, ...rest } = spot;
+    const back = { ...rest, updatedAt: stamp(hidden) };
+    if (auto ? !(await attempt(() => db.remove("spots", spot.id))) : !(await attempt(() => db.put("spots", back)))) return;
+    setSpots(auto ? savedSpots.filter((s) => s.id !== spot.id) : merge(savedSpots, [back]));
     refresh();
   });
+}
+$("spot-delete").addEventListener("click", () => {
+  const spot = spots.find((s) => s.id === spotId);
+  if (spot) dropSpot(spot, "スポットを削除しました。日記は残っています。");
+});
+$("spot-not").addEventListener("click", () => {
+  const spot = spots.find((s) => s.id === spotId);
+  if (spot) dropSpot(spot, `「${spot.name}」は、もう場所として出しません。日記は残っています。`);
 });
 
 $("sort-recent").addEventListener("click", () => { spotSort = "recent"; renderSpots(); });
@@ -1391,6 +1535,7 @@ $("open-settings").addEventListener("click", () => $("settings").showModal());
 $("open-look").addEventListener("click", () => $("look-page").showModal());
 $("open-backup").addEventListener("click", () => $("backup-page").showModal());
 $("open-sync").addEventListener("click", openSync);
+startStorageUi();
 
 /* ---------- 控え（日記と写真を1つの ZIP にする） ---------- */
 
@@ -1409,31 +1554,42 @@ function openSync() {
   renderSync();
 }
 
-const photoName = (entry, photo) => `${entry.date}_${entry.time.replace(":", "")}_${photo.id}.jpg`;
+const photoName = (entry, photo) => `${entry.date}_${entry.time.replace(":", "")}_${photo.id}`;
+const extension = (blob) => blob.type === "image/webp" ? ".webp" : ".jpg";
 
 $("export").addEventListener("click", async () => {
   if (!entries.length && !trips.length) return toast("まだ日記がありません。");
   $("export").disabled = true;
   try {
-    const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots, look: { layout, newestFirst } }, null, 2);
+    const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots: savedSpots, look: { layout, newestFirst } }, null, 2);
     const files = [{ name: "nikki.json", blob: new Blob([json]) }];
-    let missing = 0;
+    let missing = 0, small = 0, offline = false;
     for (const entry of entries) {
       for (const p of entry.photos) {
         const photo = await db.get("photos", p.id);
         if (!photo) { missing++; continue; }
-        files.push({ name: "photos/" + photoName(entry, p), blob: photo.full }, { name: "thumbs/" + photoName(entry, p), blob: photo.thumb });
+        const name = photoName(entry, p);
+        // 容量のために外してある大きい版は、クラウドから取り寄せて入れる
+        if (!photo.full && !offline) {
+          $("export").textContent = "写真を取り寄せています…";
+          const { blob, stop } = await fetchFull(p.id);
+          photo.full = blob;
+          offline = !!stop;
+        }
+        if (photo.full) files.push({ name: "photos/" + name + extension(photo.full), blob: photo.full }); else small++;
+        files.push({ name: "thumbs/" + name + extension(photo.thumb), blob: photo.thumb });
       }
     }
     const file = new File([await makeZip(files)], `nikki_${todayKey()}.zip`, { type: "application/zip" });
     if (!(await handOver(file))) return;
     keepSetting(BACKUP_KEY, todayKey());
     renderBackupState();
-    toast(missing ? `書き出しましたが、写真${missing}枚が見つからず入れられませんでした。` : `${countText(entries, trips, spots)}を書き出しました`);
+    toast(missing ? `書き出しましたが、写真${missing}枚が見つからず入れられませんでした。` : small ? `書き出しましたが、写真${small}枚は小さい版だけです。つながる所でもう一度書き出すと、大きい版も入ります。` : `${countText(entries, trips, spots)}を書き出しました`);
   } catch (err) {
     console.error(err);
     toast("控えを作れませんでした。");
   } finally {
+    $("export").textContent = "控えを書き出す";
     $("export").disabled = false;
   }
 });
@@ -1496,9 +1652,9 @@ async function importBackup(file) {
       .map(({ id, date, time, timeSet, text, photos, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h }) => ({ id, w, h })), createdAt, updatedAt }, cleanFixes(fixes)));
     newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
-    newSpots = newerThan(spots, data.spots)
-      .filter((x) => { const s = findByName(x.name); return !s || s.id === x.id; })
-      .map(({ id, name, aliases, excluded, updatedAt }) => ({ id, name, aliases, excluded, updatedAt }));
+    newSpots = newerThan(savedSpots, data.spots)
+      .filter((x) => { const s = findByName(x.name); return !s || s.auto || s.id === x.id; })
+      .map(({ id, name, aliases, excluded, hidden, updatedAt }) => ({ id, name, aliases, excluded, ...(hidden === true && { hidden }), updatedAt }));
     // 打ち間違いの候補 [{ id: 日記, from, to }]。前に出したもの、無視した所、もう直っているものは足さない
     for (const [id, list] of Map.groupBy(Array.isArray(data.fixes) ? data.fixes.filter(isFix) : [], (f) => f.id)) {
       const incoming = newEntries.find((x) => x.id === id);
@@ -1517,7 +1673,7 @@ async function importBackup(file) {
   // 同期したあとの端末に無いものは、消したものかもしれない。控えから戻すときは「いま戻した」ことにして、消した知らせに負けないようにする
   if (hasSynced()) {
     const back = (current, list) => { const known = new Set(current.map((x) => x.id)); return list.map((x) => (known.has(x.id) ? x : revived(x))); };
-    [newEntries, newTrips, newSpots] = [back(entries, newEntries), back(trips, newTrips), back(spots, newSpots)];
+    [newEntries, newTrips, newSpots] = [back(entries, newEntries), back(trips, newTrips), back(savedSpots, newSpots)];
   }
   $("import").disabled = true;
   let missing = 0;
@@ -1526,11 +1682,14 @@ async function importBackup(file) {
     for (const entry of newEntries) {
       for (const p of entry.photos) {
         if (have.has(p.id)) continue;
-        const full = zip.get("photos/" + photoName(entry, p));
-        const thumb = zip.get("thumbs/" + photoName(entry, p));
-        if (!full || !thumb) { missing++; continue; }
-        const jpeg = async (read) => new Blob([await read()], { type: "image/jpeg" });
-        await db.put("photos", { id: p.id, full: await jpeg(full), thumb: await jpeg(thumb) });
+        const read = async (folder) => {
+          const name = folder + photoName(entry, p);
+          const bytes = await (zip.get(name + ".webp") ?? zip.get(name + ".jpg"))?.();
+          return bytes && new Blob([bytes], { type: imageType(bytes) });
+        };
+        const [full, thumb] = [await read("photos/"), await read("thumbs/")];
+        if (!thumb) { missing++; continue; }
+        await db.put("photos", { id: p.id, thumb, ...(full && { full }) }); // 大きい版を入れられなかった控えもある
       }
     }
     await db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots });
@@ -1539,7 +1698,7 @@ async function importBackup(file) {
   if (!ok) return;
   entries = merge(entries, newEntries);
   trips = merge(trips, newTrips);
-  setSpots(merge(spots, newSpots));
+  setSpots(merge(savedSpots, newSpots));
   if (fresh && look && Object.hasOwn(LAYOUTS, look.layout)) {
     layout = look.layout;
     newestFirst = look.newestFirst === true;
@@ -1554,7 +1713,7 @@ async function importBackup(file) {
     $("open-trips").click();
     $("tab-fixes").click();
   });
-  toast(`${countText(newEntries, newTrips, newSpots)}を読み込みました` + (missing ? `（写真${missing}枚は控えに入っていませんでした）` : ""));
+  toast(`${countText(newEntries, newTrips, newSpots.filter((s) => !s.hidden))}を読み込みました` + (missing ? `（写真${missing}枚は控えに入っていませんでした）` : ""));
 }
 
 /* ---------- 共有 ---------- */
@@ -1595,6 +1754,46 @@ function fitViewport() {
 }
 window.visualViewport?.addEventListener("resize", fitViewport);
 window.visualViewport?.addEventListener("scroll", fitViewport);
+
+/* ---------- 新しい版 ---------- */
+
+/** 新しい版があるか調べる。用意ができると controllerchange が起きて、知らせが出る */
+let checkedAt = Date.now();
+async function checkUpdate() {
+  checkedAt = Date.now();
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg) return null;
+  await reg.update();
+  return !!(reg.installing || reg.waiting) || !$("update").hidden;
+}
+async function showUpdate() {
+  const text = await fetch("./version.js").then((r) => r.text()).catch(() => "");
+  const next = text.match(/"(\d+\.\d+\.\d+)"/)?.[1];
+  if (next === self.APP_VERSION) return;
+  $("update").querySelector("span").textContent = `新しい版${next ? ` ${next}` : ""}があります`;
+  $("version-state").textContent = `新しい版${next ? ` ${next}` : ""}があります。押すと更新します`;
+  $("update").hidden = false;
+}
+function applyUpdate() {
+  if (addingPhotos || $("import").disabled) return toast("写真や控えを読み込んでいます。終わってから押してください。");
+  keepDraft(); // 書きかけは、開き直しても残る
+  location.reload();
+}
+$("update-now").addEventListener("click", applyUpdate);
+$("open-version").addEventListener("click", async () => {
+  if (!$("update").hidden) return applyUpdate();
+  $("version-state").textContent = "確かめています…";
+  const found = await checkUpdate().catch(() => undefined);
+  if (!$("update").hidden) return;
+  $("version-state").textContent = found ? "新しい版を用意しています。少しお待ちください" : found === undefined ? "確かめられませんでした。つながる所でもう一度押してください" : "最新の版です";
+});
+
+/** 前に開いたときと版が変わっていたら知らせる */
+function tellUpdated() {
+  const before = setting("nikki-version", "");
+  keepSetting("nikki-version", self.APP_VERSION);
+  if (before && before !== self.APP_VERSION) toast(`にっき ${self.APP_VERSION} に更新しました。`);
+}
 
 /* ---------- 起動 ---------- */
 
@@ -1638,10 +1837,12 @@ document.addEventListener("visibilitychange", () => {
   if (when && draftEmpty() && Date.now() - when.at > 180000) when = clockNow(); // 開いたまま離れていた空の欄
   renderWhen();
   load();
+  if (Date.now() - checkedAt > 600000) checkUpdate().catch(() => {}); // 開き直したときにも、新しい版を調べる
 });
 
 document.querySelectorAll(".weekdays").forEach((row) => row.append(...WEEKDAYS.map((w) => el("span", "", w))));
 $("version").textContent = `にっき ${self.APP_VERSION}`;
+tellUpdated();
 try {
   $("draft").value = localStorage.getItem(DRAFT_KEY) ?? "";
   when = JSON.parse(localStorage.getItem(DRAFT_WHEN_KEY)); // 下の set が下書きを書き直すので、先に読む
@@ -1653,22 +1854,18 @@ applyLayout();
 render();
 load().then(async (ok) => {
   if (!ok) return;
+  offerKeptEdit();
   await takeShared();
-  await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list].map((p) => p.id)));
+  await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
-  await startSyncUi(toast, { pulled: load, photo: arrived, open: openSync });
+  await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync });
 }).catch(console.error);
 
 // 手元で直しているときは古いファイルが出ないよう登録しない（試すときは ?sw を付ける）
 const local = ["localhost", "127.0.0.1"].includes(location.hostname);
 if ("serviceWorker" in navigator && (!local || location.search.includes("sw"))) {
-  // 裏で新しい版に替わったら、開いた直後で何もしていなければ開き直す。書きかけなどがあれば、押してもらう
-  if (navigator.serviceWorker.controller) {
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      const busy = $("draft").value || draftPhotos.list.length || addingPhotos || $("import").disabled || document.querySelector("dialog[open]");
-      if (!busy && loaded && performance.now() < 20000) location.reload();
-      else if (loaded) toast("新しい版になりました。", "開き直す", () => location.reload());
-    });
-  }
+  // 裏で新しい版の用意ができたら、押すまで消えない知らせを出す
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", showUpdate);
   navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(console.error);
+  setInterval(() => { if (!document.hidden) checkUpdate(); }, 3600000);
 }

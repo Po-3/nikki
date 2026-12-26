@@ -5,6 +5,7 @@
 import * as db from "./db.js";
 import * as box from "./crypto.js";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+import { imageType, sizeOf, usage, limitBytes, oldestSeen, forgetSeen } from "./photos.js";
 
 const AUTH_KEY = "nikki-auth"; // 同じアドレスで動く ikitai とは、ログインを分ける
 const ACCOUNT_KEY = "nikki-account";
@@ -52,6 +53,7 @@ const isNetwork = (e) => navigator.onLine === false || e?.name === "AuthRetryabl
 function errorText(e) {
   const code = e?.code ?? "";
   const m = e?.message ?? String(e);
+  if (e?.name === "QuotaExceededError") return "この端末の空きが足りません。";
   if (isNetwork(e)) return "通信できませんでした。つながったら、自動でやり直します。";
   if (code === "invalid_credentials") return "メールアドレスかパスワードが違います。";
   if (code === "otp_expired") return "このリンクは期限切れか、使用済みです。メールを送り直してください。";
@@ -189,6 +191,7 @@ export const changePhrase = (phrase) => say(async () => {
 export const deleteCloud = () => say(async () => {
   if (!(await alive())) return "ログインし直してください。";
   await navigator.locks.request("nikki-sync", () => navigator.locks.request("nikki-photos", async () => {
+    if (state.phase === "on") await bringBack();
     must(await client.from("nikki_items").delete().eq("user_id", uid));
     for (;;) {
       const files = must(await client.storage.from(BUCKET).list(uid, { limit: 500 }));
@@ -319,38 +322,118 @@ function retry() {
 
 /* ---------- 写真（文章のあとから、裏で少しずつ） ---------- */
 
-const flag = (id) => "up:" + id;
+const SEAL = 28; // 暗号化すると、中身よりちょうどこれだけ大きくなる（crypto.js）
+const flag = (id) => "up:" + id; // クラウドにあると分かっている写真に付ける控え
+const cloudName = (id) => box.hideId(keys, "photo:" + id);
 let photosBusy = false;
 let photosAgain = false;
+let checkSize = true; // 使っている量が変わったので、上限を超えていないか確かめる
+export const sizeChanged = () => { checkSize = true; };
 
+/** クラウドに無ければ null */
+async function download(name, end) {
+  const { data, error } = await client.storage.from(BUCKET).download(`${uid}/${name}${end}`);
+  if (error) {
+    const status = Number(error.status ?? error.statusCode ?? error.originalError?.status);
+    if (status === 404 || status === 400) return null;
+    throw error;
+  }
+  const bytes = await box.decryptBytes(keys, name + end, new Uint8Array(await data.arrayBuffer()));
+  return new Blob([bytes], { type: imageType(bytes) });
+}
+
+/** 送る。大きい版を外してある写真は送り直せないので、クラウドにあるかだけを確かめて、無ければ false */
 async function sendPhoto(id) {
   const p = await db.get("photos", id);
-  if (!p) return;
-  const name = await box.hideId(keys, "photo:" + id);
-  for (const [end, blob] of [[".t", p.thumb], [".f", p.full]]) {
+  if (!p) return true;
+  const name = await cloudName(id);
+  if (!p.full && !(await download(name, ".t"))) return false;
+  // 小さい版があれば大きい版も必ずある、という順に送る
+  if (p.full) for (const [end, blob] of [[".f", p.full], [".t", p.thumb]]) {
     const body = new Blob([await box.encryptBytes(keys, name + end, new Uint8Array(await blob.arrayBuffer()))]);
     must(await client.storage.from(BUCKET).upload(`${uid}/${name}${end}`, body, { upsert: true, contentType: "application/octet-stream" }));
   }
   await db.setSync(flag(id), true);
+  return true;
 }
 
-/** まだクラウドに無ければ false（撮った端末が送り終えていない） */
-async function fetchPhoto(id) {
-  const name = await box.hideId(keys, "photo:" + id);
-  const got = [];
-  for (const end of [".t", ".f"]) {
-    const { data, error } = await client.storage.from(BUCKET).download(`${uid}/${name}${end}`);
-    if (error) {
-      const status = Number(error.status ?? error.statusCode ?? error.originalError?.status);
-      if (status === 404 || status === 400) return false;
-      throw error;
-    }
-    got.push(new Blob([await box.decryptBytes(keys, name + end, new Uint8Array(await data.arrayBuffer()))], { type: "image/jpeg" }));
-  }
-  await db.put("photos", { id, thumb: got[0], full: got[1] });
+/** 受け取った大きさを返す。まだクラウドに無ければ 0（撮った端末が送り終えていない） */
+async function fetchPhoto(id, withFull) {
+  const name = await cloudName(id);
+  const thumb = await download(name, ".t");
+  const full = thumb && withFull ? await download(name, ".f") : null;
+  if (!thumb || (withFull && !full)) return 0;
+  const photo = { id, thumb, ...(full && { full }) };
+  await db.put("photos", photo);
   await db.setSync(flag(id), true);
   hooks.photo(id);
-  return true;
+  return sizeOf(photo);
+}
+
+/** 外してある大きい版を取り寄せる。{ blob } か { reason: 出せない理由 } を返す。keep なら端末にも戻す */
+export async function fetchFull(id, keep) {
+  if (state.phase !== "on") return { reason: "大きい写真は、同期にログインすると見られます。", stop: true };
+  if (navigator.onLine === false) return { reason: "電波がないので、小さい写真を出しています。", stop: true };
+  try {
+    await connect();
+    const blob = await download(await cloudName(id), ".f");
+    if (!blob) return { reason: "大きい写真は、まだクラウドに届いていません。" };
+    if (keep) await db.keepFull(id, blob).then(sizeChanged, console.error);
+    return { blob };
+  } catch (e) {
+    console.error(e);
+    return { reason: isNetwork(e) ? "つながらないので、小さい写真を出しています。" : "大きい写真を取り寄せられませんでした。", stop: isNetwork(e) };
+  }
+}
+
+/** クラウドに預けてある写真のファイル。名前 → 大きさ */
+async function cloudFiles() {
+  const out = new Map();
+  for (;;) {
+    const page = must(await client.storage.from(BUCKET).list(uid, { limit: 1000, offset: out.size, sortBy: { column: "name", order: "asc" } }));
+    const before = out.size;
+    for (const f of page) out.set(f.name, f.metadata?.size);
+    if (out.size === before) return out;
+  }
+}
+
+/** クラウドで写真が使っている量。使えないときは null */
+export async function cloudUsage() {
+  if (state.phase !== "on" || navigator.onLine === false) return null;
+  try {
+    if (!(await alive())) return null;
+    return [...(await cloudFiles()).values()].reduce((n, size) => n + (size ?? 0), 0);
+  } catch (e) { console.error(e); return null; }
+}
+
+/** 上限を超えていたら、長く見ていない写真から大きい版を外す。クラウドに同じ大きさであると確かめたものだけ */
+async function trim() {
+  const list = await db.getAll("photos");
+  let bytes = list.reduce((n, p) => n + sizeOf(p), 0);
+  const limit = limitBytes();
+  if (bytes <= limit) return;
+  const marks = new Set(await db.getKeys("sync"));
+  const able = oldestSeen(list.filter((p) => p.full && marks.has(flag(p.id))));
+  if (!able.length) return;
+  const cloud = await cloudFiles();
+  const gone = [];
+  for (const p of able) {
+    if (bytes <= limit * ROOM) break;
+    if (cloud.get((await cloudName(p.id)) + ".f") !== p.full.size + SEAL) continue;
+    gone.push(p.id);
+    bytes -= p.full.size;
+  }
+  await db.dropFull(gone);
+  forgetSeen(gone);
+  hooks.trimmed?.();
+}
+const ROOM = 0.9; // 1枚入れるたびに外すことにならないよう、少し余裕を作る
+
+const usedPhotos = async () => new Set((await db.getAll("entries")).sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos.map((p) => p.id)));
+
+async function inThrees(jobs, work) {
+  const worker = async () => { while (jobs.length) if (await work(jobs.shift()) === false) return; };
+  await Promise.all([worker(), worker(), worker()]);
 }
 
 async function syncPhotos() {
@@ -361,40 +444,56 @@ async function syncPhotos() {
       do {
         photosAgain = false;
         const forKey = keyId;
-        const [entries, local, marks] = await Promise.all([db.getAll("entries"), db.getKeys("photos"), db.getKeys("sync")]);
-        const used = new Set(entries.sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos.map((p) => p.id)));
+        const [used, local, marks] = await Promise.all([usedPhotos(), db.getKeys("photos"), db.getKeys("sync")]);
         const have = new Set(local);
         const up = new Set(marks.filter((k) => k.startsWith("up:")).map((k) => k.slice(3)));
         const jobs = [...used].filter((id) => !have.has(id) || !up.has(id));
         let left = jobs.length, missing = 0;
         set({ photosLeft: left });
-        const worker = async () => {
-          for (let id; (id = jobs.shift());) {
-            if (state.phase !== "on" || keyId !== forKey) return;
-            if (have.has(id)) await sendPhoto(id);
-            else if (!(await fetchPhoto(id))) missing++;
-            set({ photosLeft: --left });
+        if (left) checkSize = true;
+        let bytes = left ? (await usage()).bytes : 0;
+        await inThrees(jobs, async (id) => {
+          if (state.phase !== "on" || keyId !== forKey) return false;
+          if (have.has(id)) { if (!(await sendPhoto(id))) missing++; }
+          else {
+            // 新しい日記の写真から受け取る。上限に近づいたら、残りは小さい版だけにする
+            const got = await fetchPhoto(id, bytes < limitBytes() * ROOM);
+            bytes += got;
+            if (!got) missing++;
           }
-        };
-        await Promise.all([worker(), worker(), worker()]);
+          set({ photosLeft: --left });
+        });
         if (state.phase !== "on" || keyId !== forKey) return;
         set({ photosMissing: missing });
         // 日記から外して1日たち、この端末から掃除した写真は、クラウドからも消す
         const gone = [...up].filter((id) => !used.has(id) && !have.has(id));
         for (let i = 0; i < gone.length; i += 100) {
           const part = gone.slice(i, i + 100);
-          const names = await Promise.all(part.map((id) => box.hideId(keys, "photo:" + id)));
+          const names = await Promise.all(part.map(cloudName));
           must(await client.storage.from(BUCKET).remove(names.flatMap((n) => [`${uid}/${n}.t`, `${uid}/${n}.f`])));
           await db.removeSync(part.map(flag));
         }
       } while (photosAgain);
+      if (checkSize) { checkSize = false; await trim(); }
     });
   } catch (e) {
     console.error(e);
+    checkSize = true;
     if (state.phase === "on") { set({ error: `写真：${errorText(e)}` }); retry(); }
   } finally {
     photosBusy = false;
   }
+}
+
+/** クラウドを消すと取り寄せられなくなるので、その前に、無い写真と外してある大きい版を全部この端末へ戻す */
+async function bringBack() {
+  const small = new Set((await db.getAll("photos")).filter((p) => !p.full).map((p) => p.id));
+  const have = new Set(await db.getKeys("photos"));
+  await inThrees([...(await usedPhotos())].filter((id) => small.has(id) || !have.has(id)), async (id) => {
+    if (!have.has(id)) return void await fetchPhoto(id, true);
+    const full = await download(await cloudName(id), ".f");
+    if (full) await db.keepFull(id, full);
+  });
 }
 
 /* ---------- いつ同期するか ---------- */

@@ -6,7 +6,7 @@ let opening;
 
 function open() {
   opening ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 5);
+    const req = indexedDB.open(DB_NAME, 6);
     req.onupgradeneeded = () => {
       for (const [name, keyPath] of Object.entries(STORES)) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath });
@@ -81,6 +81,21 @@ export async function remove(store, id) {
   });
   if (tracked) changed();
 }
+
+/** 写真の大きい版だけを外す（小さい版は残す） */
+export const dropFull = (ids) => run("photos", "readwrite", (tx) => {
+  const store = tx.objectStore("photos");
+  for (const id of ids) {
+    const cur = store.get(id);
+    cur.onsuccess = () => { if (cur.result?.full) store.put({ id, thumb: cur.result.thumb }); };
+  }
+});
+/** 取り寄せた大きい版を戻す。その間に写真ごと消されていたら何もしない */
+export const keepFull = (id, full) => run("photos", "readwrite", (tx) => {
+  const store = tx.objectStore("photos");
+  const cur = store.get(id);
+  cur.onsuccess = () => { if (cur.result && !cur.result.full) store.put({ ...cur.result, full }); };
+});
 
 /* ---------- 同期用（控えは付けない） ---------- */
 
