@@ -200,7 +200,13 @@ function renderTimeline(addedId) {
 }
 
 function render(addedId) {
-  $("date").textContent = formatDate(selected);
+  const today = selected === todayKey();
+  // 今年でなければ、年は小さく上に添える（狭い画面でも日付が欠けないように）
+  const [, year, day] = formatDate(selected).match(/^(\d+年)?(.+)$/);
+  $("date").replaceChildren(...(year ? [el("small", "", year)] : []), day);
+  $("go-today").hidden = today;
+  // ほかの日を見ているときは、その日に書くことが分かるようにする
+  $("draft").placeholder = today ? "いま、どんな感じ？" : `${fromKey(selected).getMonth() + 1}月${fromKey(selected).getDate()}日に書く`;
   renderWeeks();
   renderTimeline(addedId);
 }
@@ -212,7 +218,7 @@ function refresh() {
   if ($("trip").open) renderTrip();
   if ($("spot").open) renderSpot();
   if ($("search").open) renderSearch();
-  if ($("settings").open) renderBackupState();
+  renderBackupState();
 }
 
 function select(key) {
@@ -476,9 +482,29 @@ $("editor").addEventListener("close", () => {
 
 /* ---------- 月のカレンダー ---------- */
 
+let pickingMonth = false; // 日ではなく、月を選ぶ画面にしているか
+
+/** 1年分の月。日記の件数を見ながら、離れた月へすぐ飛べるようにする */
+function renderYear(y) {
+  $("month-title").textContent = `${y}年`;
+  $("month-grid").replaceChildren(...Array.from({ length: 12 }, (_, m) => {
+    const n = entries.filter((e) => e.date.startsWith(`${y}-${String(m + 1).padStart(2, "0")}`)).length;
+    const b = button(n ? "" : "none", "", () => { monthShown = new Date(y, m, 1); pickingMonth = false; renderMonth(); });
+    b.append(`${m + 1}月`, el("small", "", n ? `${n}件` : "—"));
+    if (m === monthShown.getMonth()) b.setAttribute("aria-current", "date");
+    return b;
+  }));
+}
+
 function renderMonth() {
   const y = monthShown.getFullYear();
   const m = monthShown.getMonth();
+  $("month").classList.toggle("picking", pickingMonth);
+  $("month-grid").classList.toggle("months", pickingMonth);
+  $("month-weekdays").hidden = pickingMonth;
+  $("prev-month").setAttribute("aria-label", pickingMonth ? "前の年" : "前の月");
+  $("next-month").setAttribute("aria-label", pickingMonth ? "次の年" : "次の月");
+  if (pickingMonth) return renderYear(y);
   $("month-title").textContent = `${y}年${m + 1}月`;
   const written = writtenDays();
   const cells = Array.from({ length: monthShown.getDay() }, () => el("span"));
@@ -490,6 +516,7 @@ function renderMonth() {
 }
 
 function moveMonth(n) {
+  if (pickingMonth) n *= 12;
   monthShown = new Date(monthShown.getFullYear(), monthShown.getMonth() + n, 1);
   renderMonth();
 }
@@ -497,9 +524,12 @@ function moveMonth(n) {
 $("open-month").addEventListener("click", () => {
   const d = fromKey(selected);
   monthShown = new Date(d.getFullYear(), d.getMonth(), 1);
+  pickingMonth = false;
   renderMonth();
   $("month").showModal();
 });
+$("month-title").addEventListener("click", () => { pickingMonth = !pickingMonth; renderMonth(); });
+$("month-today").addEventListener("click", () => { $("month").close(); select(todayKey()); });
 $("prev-month").addEventListener("click", () => moveMonth(-1));
 $("next-month").addEventListener("click", () => moveMonth(1));
 $("go-today").addEventListener("click", () => select(todayKey()));
@@ -1000,6 +1030,7 @@ function applyLayout() {
   for (const b of $("layouts").querySelectorAll(".layout > button")) b.setAttribute("aria-pressed", b.dataset.layout === layout);
   $("order-old").setAttribute("aria-pressed", !newestFirst);
   $("order-new").setAttribute("aria-pressed", newestFirst);
+  $("look-brief").textContent = `${LAYOUTS[layout]}・${newestFirst ? "新しい順に" : "朝から順に"}`;
   renderTimeline();
 }
 
@@ -1019,7 +1050,10 @@ $("layouts").append(...Object.entries(LAYOUTS).map(([name, label]) => {
 for (const which of ["old", "new"]) {
   $(`order-${which}`).addEventListener("click", () => { newestFirst = which === "new"; keepSetting("nikki-order", which); applyLayout(); });
 }
-$("open-settings").addEventListener("click", () => { $("month").close(); openSettings(); });
+$("open-settings").addEventListener("click", () => $("settings").showModal());
+$("open-look").addEventListener("click", () => $("look-page").showModal());
+$("open-backup").addEventListener("click", () => $("backup-page").showModal());
+$("open-sync").addEventListener("click", openSync);
 
 /* ---------- 控え（日記と写真を1つの ZIP にする） ---------- */
 
@@ -1030,16 +1064,12 @@ const countText = (e, t, s) => `日記${e.length}件・写真${e.reduce((n, x) =
 function renderBackupState() {
   const last = setting(BACKUP_KEY, "");
   $("backup-state").textContent = `この端末：${countText(entries, trips, spots)}` + (isDateKey(last) ? `\n前回の書き出し：${formatDate(last)}` : "");
+  $("backup-brief").textContent = isDateKey(last) ? `前回の書き出し：${formatDate(last)}` : "まだ書き出していません";
 }
 
-function openSettings() {
-  renderBackupState();
-  $("settings").showModal();
-  renderSync();
-}
 function openSync() {
-  if (!$("settings").open) openSettings();
-  $("sync-title").scrollIntoView();
+  if (!$("sync-page").open) $("sync-page").showModal();
+  renderSync();
 }
 
 const photoName = (entry, photo) => `${entry.date}_${entry.time.replace(":", "")}_${photo.id}.jpg`;

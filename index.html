@@ -20,18 +20,18 @@
 <div id="app">
   <header>
     <div class="bar">
-      <h1 id="date"></h1>
+      <h1><button id="open-month" type="button" aria-haspopup="dialog" aria-describedby="date-hint"><span id="date"></span><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button></h1>
+      <span id="date-hint" hidden>カレンダーを開く</span>
+      <button id="go-today" type="button" hidden><span>今日</span></button>
       <button id="open-search" class="icon" type="button" aria-label="日記を探す">
         <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
       </button>
       <button id="open-trips" class="icon" type="button" aria-label="ふりかえりを開く">
         <svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 4.5V18C7 18 10 18.5 12 20c2-1.5 5-2 8.5-2V4.5C17 4.5 14 5 12 6.5zM12 6.5V20"/></svg>
       </button>
-      <button id="open-month" class="icon" type="button" aria-label="カレンダーを開く">
-        <svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="17.5" rx="2.5"/><path d="M3 8h18"/><g class="dots"><circle cx="7.2" cy="11.6" r=".9"/><circle cx="10.4" cy="11.6" r=".9"/><circle cx="13.6" cy="11.6" r=".9"/><circle cx="16.8" cy="11.6" r=".9"/><circle cx="7.2" cy="14.6" r=".9"/><circle cx="10.4" cy="14.6" r=".9"/><circle cx="13.6" cy="14.6" r=".9"/><circle cx="16.8" cy="14.6" r=".9"/><circle cx="7.2" cy="17.6" r=".9"/><circle cx="10.4" cy="17.6" r=".9"/><circle cx="13.6" cy="17.6" r=".9"/></g></svg>
-      </button>
-      <button id="go-today" class="icon" type="button" aria-label="今日へ戻る">
-        <svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="17.5" rx="2.5"/><path d="M3 8h18"/><circle cx="8" cy="12.5" r="1.7"/></svg>
+      <button id="open-settings" class="icon" type="button" aria-label="設定">
+        <svg viewBox="0 0 24 24"><path d="M10.4 5.2L10.6 2.8L13.4 2.8L13.6 5.2L15.7 6.1L17.5 4.5L19.5 6.5L17.9 8.3L18.8 10.4L21.2 10.6L21.2 13.4L18.8 13.6L17.9 15.7L19.5 17.5L17.5 19.5L15.7 17.9L13.6 18.8L13.4 21.2L10.6 21.2L10.4 18.8L8.3 17.9L6.5 19.5L4.5 17.5L6.1 15.7L5.2 13.6L2.8 13.4L2.8 10.6L5.2 10.4L6.1 8.3L4.5 6.5L6.5 4.5L8.3 6.1z"/><circle cx="12" cy="12" r="2.8"/></svg>
+        <i id="settings-dot" hidden></i>
       </button>
     </div>
     <div class="weekdays" aria-hidden="true"></div>
@@ -54,19 +54,19 @@
 
 <dialog id="month" aria-labelledby="month-title">
   <div class="sheet-head">
-    <button id="prev-month" class="icon" type="button" aria-label="前の月"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-    <h2 id="month-title" aria-live="polite"></h2>
-    <button id="next-month" class="icon" type="button" aria-label="次の月"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button id="prev-month" class="icon" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 aria-live="polite"><button id="month-title" type="button"></button></h2>
+    <button id="next-month" class="icon" type="button"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
-  <div class="weekdays" aria-hidden="true"></div>
+  <div id="month-weekdays" class="weekdays" aria-hidden="true"></div>
   <div id="month-grid"></div>
-  <button id="open-settings" class="text wide" type="button">見た目・同期</button>
+  <button id="month-today" class="text wide" type="button">今日へ</button>
 </dialog>
 
 <dialog id="search" class="tall" aria-label="日記を探す">
   <form id="search-form" class="sheet-head">
     <input id="query" class="query" type="search" placeholder="ことばで探す" aria-label="探すことば" autocomplete="off" enterkeyhint="search">
-    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button class="head-text" type="button" data-close>閉じる</button>
   </form>
   <p id="search-count" role="status"></p>
   <div id="results"></div>
@@ -75,17 +75,23 @@
 <dialog id="settings" class="tall" aria-labelledby="settings-title">
   <div class="sheet-head">
     <span class="icon"></span>
-    <h2 id="settings-title">見た目・同期</h2>
+    <h2 id="settings-title">設定</h2>
     <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
-  <h3>レイアウト</h3>
-  <div id="layouts"></div>
-  <h3>並び順</h3>
-  <div class="tabs">
-    <button id="order-old" type="button">朝から順に</button>
-    <button id="order-new" type="button">新しい順に</button>
+  <div class="menu">
+    <button id="open-sync" class="menu-row" type="button"><svg viewBox="0 0 24 24"><path d="M19.5 10.500A8 8 0 0 0 5.2 7.500M4.5 13.500a8 8 0 0 0 14.3 3M5 3.500v4h4M19 20.500v-4h-4"/></svg><span>端末の間で同期<small id="sync-brief"></small></span><svg class="go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button id="open-look" class="menu-row" type="button"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M3.5 9.500h17M10 9.500V20"/></svg><span>見た目<small id="look-brief"></small></span><svg class="go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button id="open-backup" class="menu-row" type="button"><svg viewBox="0 0 24 24"><path d="M12 4v10.500M7.5 10.500L12 15l4.5-4.500M4.5 16.500v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2"/></svg><span>控えと引き継ぎ<small id="backup-brief"></small></span><svg class="go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
   </div>
-  <h3 id="sync-title">端末の間で同期</h3>
+  <small id="version"></small>
+</dialog>
+
+<dialog id="sync-page" class="tall" aria-labelledby="sync-title">
+  <div class="sheet-head">
+    <button class="icon" type="button" aria-label="戻る" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 id="sync-title">端末の間で同期</h2>
+    <span class="icon"></span>
+  </div>
   <div class="backup" id="sync-box">
     <p id="sync-account"></p>
     <p id="sync-error" role="status"></p>
@@ -147,7 +153,29 @@
       </div>
     </div>
   </div>
-  <h3>控え（ZIP）</h3>
+</dialog>
+
+<dialog id="look-page" class="tall" aria-labelledby="look-title">
+  <div class="sheet-head">
+    <button class="icon" type="button" aria-label="戻る" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 id="look-title">見た目</h2>
+    <span class="icon"></span>
+  </div>
+  <h3>レイアウト</h3>
+  <div id="layouts"></div>
+  <h3>並び順</h3>
+  <div class="tabs">
+    <button id="order-old" type="button">朝から順に</button>
+    <button id="order-new" type="button">新しい順に</button>
+  </div>
+</dialog>
+
+<dialog id="backup-page" class="tall" aria-labelledby="backup-title">
+  <div class="sheet-head">
+    <button class="icon" type="button" aria-label="戻る" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 id="backup-title">控えと引き継ぎ</h2>
+    <span class="icon"></span>
+  </div>
   <div class="backup">
     <p>日記・写真・まとめ・スポットを、1つのファイルに書き出します。同期を使っていても、ときどき書き出しておくと安心です。同期を使わずに新しい端末へ移すときは、このZIPを渡して「控えを読み込む」で選びます。</p>
     <p id="backup-state"></p>
@@ -156,7 +184,6 @@
       <button id="import" class="text" type="button">控えを読み込む</button>
     </div>
     <input id="import-file" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" hidden>
-    <small id="version"></small>
   </div>
 </dialog>
 
@@ -186,9 +213,9 @@
 
 <dialog id="trip" class="tall" aria-labelledby="trip-title">
   <div class="sheet-head">
-    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button class="icon" type="button" aria-label="戻る" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
     <h2 id="trip-title"></h2>
-    <button id="trip-edit" class="plain" type="button">編集</button>
+    <button id="trip-edit" class="head-text" type="button">編集</button>
   </div>
   <p id="trip-range"></p>
   <div id="trip-spots" class="spot-chips"></div>
@@ -214,9 +241,9 @@
 
 <dialog id="spot" class="tall" aria-labelledby="spot-title">
   <div class="sheet-head">
-    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button class="icon" type="button" aria-label="戻る" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
     <h2 id="spot-title"></h2>
-    <button id="spot-edit" class="plain" type="button">編集</button>
+    <button id="spot-edit" class="head-text" type="button">編集</button>
   </div>
   <dl id="spot-facts"></dl>
   <div id="spot-days" class="days"></div>
@@ -236,7 +263,8 @@
   </form>
 </dialog>
 
-<dialog id="editor" aria-label="日記を直す">
+<dialog id="editor" aria-labelledby="editor-title">
+  <h2 id="editor-title" tabindex="-1" autofocus>日記を直す</h2>
   <form id="edit-form">
     <div class="row">
       <input id="edit-date" type="date" required aria-label="日付">

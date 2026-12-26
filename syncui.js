@@ -15,8 +15,28 @@ const clock = (ms) => {
   return `${formatDate(toKey(d))} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
+/** 設定の入口に出す、同期のひとこと */
+function renderBrief() {
+  const { phase, email, lost, error, running, okAt, pending } = state;
+  const [text, alert] =
+    lost ? ["ログインが切れています", true]
+    : phase === "setup" ? ["あとは合言葉を決めるだけです", true]
+    : phase === "locked" ? ["合言葉を入れてください", true]
+    : phase === "loading" ? ["確認しています…", false]
+    : phase === "off" ? (email || error ? ["止まっています", true] : ["使っていません", false])
+    : error && navigator.onLine ? ["同期できていません", true]
+    : pending && !running ? [`まだ送っていない変更：${pending}件`, false]
+    : running || !okAt ? ["同期しています…", false]
+    : [`最後に同期：${clock(okAt)}`, false];
+  $("sync-brief").textContent = text;
+  $("sync-brief").classList.toggle("alert", alert);
+  $("settings-dot").hidden = !alert;
+  $("open-settings").setAttribute("aria-label", alert ? "設定（同期の確認が必要です）" : "設定");
+}
+
 export function renderSync() {
-  if (!$("settings").open) return;
+  renderBrief();
+  if (!$("sync-page").open) return;
   const { phase } = state;
   const choose = phase === "setup" || (phase === "on" && changing);
   $("sync-login").hidden = phase !== "off" || byMail;
