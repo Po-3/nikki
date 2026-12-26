@@ -1894,7 +1894,7 @@ load().then(async (ok) => {
   await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
   await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); },
-    driveLinked() { openStorage(); toast("Googleドライブにつながりました。写真を写し始めます"); }, driveFailed(why) { openStorage(); toast(why); } });
+    driveLinked() { openStorage(); toast("つながりました。写真を写し始めます"); }, driveFailed(why) { openStorage(); toast(why); } });
 }).catch(console.error);
 
 // 手元で直しているときは古いファイルが出ないよう登録しない（試すときは ?sw を付ける）
