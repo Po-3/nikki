@@ -194,7 +194,7 @@ function render(addedId) {
 /** 開いているまとめの画面も含めて描き直す */
 function refresh() {
   render();
-  if ($("trips").open) { renderTrips(); renderSpots(); }
+  if ($("trips").open) renderUnits();
   if ($("trip").open) renderTrip();
   if ($("spot").open) renderSpot();
   if ($("search").open) renderSearch();
@@ -506,15 +506,62 @@ const rangeText = (t) => {
 };
 const entriesIn = (t) => entries.filter((e) => t.start <= e.date && e.date <= t.end).sort(inOrder);
 
+/* ふりかえりの検索。まとめ・スポットを1つの単位として、名前と中の日記を合わせて全部のことばが出てくるものを探す */
+const unitWords = () => toWords($("unit-query").value);
+const hasAny = (text, words) => words.some((w) => matches(text, [w]));
+
+/** 当たれば { named: 名前だけで当たったか, hits: 当たった日記 }、外れれば null */
+function searchUnit(names, list, words) {
+  const inName = (w) => names.some((n) => matches(n, [w]));
+  const hits = list.filter((e) => hasAny(e.text, words));
+  if (!words.every((w) => inName(w) || hits.some((e) => matches(e.text, [w])))) return null;
+  return { named: words.every(inName), hits };
+}
+
+function hitNote({ hits }) {
+  const text = hits[0]?.text ?? "";
+  const words = unitWords();
+  const note = el("small", "hits", `日記${hits.length}件に一致：`);
+  note.append(...marked(text, words).childNodes);
+  return note;
+}
+
+const namedFirst = (a, b) => (b.found?.named ?? 0) - (a.found?.named ?? 0);
+
+/** 探しているときは、開いた先でも当たった日記を示す */
+function showHits(box, words) {
+  if (!words.length) return;
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  const rows = [...box.querySelectorAll(".entry")].filter((r) => hasAny(byId.get(r.dataset.id)?.text ?? "", words));
+  rows.forEach((r) => r.classList.add("found"));
+  rows[0]?.scrollIntoView({ block: "center" });
+}
+
+function renderUnits() {
+  const words = unitWords();
+  const nTrips = renderTrips();
+  const nSpots = renderSpots();
+  // もう片方にだけ当たったときも気づけるように、件数を出す
+  $("tab-trips").textContent = words.length ? `まとめ ${nTrips}件` : "まとめ";
+  $("tab-spots").textContent = words.length ? `スポット ${nSpots}件` : "スポット";
+  $("new-trip").hidden = words.length > 0;
+}
+
 function renderTrips() {
-  const list = [...trips].sort((a, b) => b.start.localeCompare(a.start));
-  $("trip-list").replaceChildren(...(list.length ? list.map((t) => {
+  const words = unitWords();
+  const list = trips
+    .map((t) => ({ t, found: words.length ? searchUnit([t.title], entriesIn(t), words) : undefined }))
+    .filter((x) => x.found !== null)
+    .sort((a, b) => namedFirst(a, b) || b.t.start.localeCompare(a.t.start));
+  $("trip-list").replaceChildren(...(list.length ? list.map(({ t, found }) => {
     const row = el("button", "trip-row", t.title);
     row.type = "button";
     row.append(el("small", "", `${rangeText(t)}・日記${entriesIn(t).length}件`));
-    row.addEventListener("click", () => openTrip(t.id));
+    if (found?.hits.length) row.append(hitNote(found));
+    row.addEventListener("click", () => { openTrip(t.id); showHits($("trip-days"), words); });
     return row;
-  }) : [el("p", "", "旅行や行事に名前を付けて、その間の日記をまとめて読めます。")]));
+  }) : [el("p", "", words.length ? "当てはまるまとめはありません。" : "旅行や行事に名前を付けて、その間の日記をまとめて読めます。")]));
+  return list.length;
 }
 
 function goToDay(key) {
@@ -566,7 +613,9 @@ function openTripEditor(trip) {
   $("trip-editor").showModal();
 }
 
-$("open-trips").addEventListener("click", () => { renderTrips(); renderSpots(); $("trips").showModal(); });
+$("open-trips").addEventListener("click", () => { $("unit-query").value = ""; renderUnits(); $("trips").showModal(); });
+$("unit-query").addEventListener("input", renderUnits);
+$("unit-query").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("unit-query").blur(); });
 $("new-trip").addEventListener("click", () => openTripEditor(null));
 $("trip-edit").addEventListener("click", () => openTripEditor(trips.find((t) => t.id === tripId)));
 
@@ -682,18 +731,26 @@ $("add-spot").addEventListener("click", () => {
 let spotSort = "recent";
 function renderSpots() {
   const today = todayKey();
-  const list = spots.map((s) => ({ s, days: visitDays(s, entries, today) }));
+  const words = unitWords();
+  const candidates = words.length ? entries.filter((e) => hasAny(e.text, words)).sort(inOrder) : [];
+  const list = spots
+    .map((s) => ({ s, found: words.length ? searchUnit([s.name, ...s.aliases], candidates.filter((e) => mentions(e, s)), words) : undefined }))
+    .filter((x) => x.found !== null)
+    .map((x) => ({ ...x, days: visitDays(x.s, entries, today) }));
   const recent = (a, b) => (b.days[0] ?? "").localeCompare(a.days[0] ?? "") || a.s.name.localeCompare(b.s.name, "ja");
-  list.sort(spotSort === "recent" ? recent : (a, b) => b.days.length - a.days.length || recent(a, b));
+  const order = spotSort === "recent" ? recent : (a, b) => b.days.length - a.days.length || recent(a, b);
+  list.sort((a, b) => namedFirst(a, b) || order(a, b));
   $("sort-recent").setAttribute("aria-pressed", spotSort === "recent");
   $("sort-count").setAttribute("aria-pressed", spotSort === "count");
-  $("spot-list").replaceChildren(...(list.length ? list.map(({ s, days }) => {
-    const row = button("trip-row spot", "", () => openSpot(s.id));
+  $("spot-list").replaceChildren(...(list.length ? list.map(({ s, days, found }) => {
+    const row = button("trip-row spot", "", () => { openSpot(s.id); showHits($("spot-days"), words); });
     const box = el("div", "", s.name);
     box.append(el("small", "", days.length ? `前回 ${formatDate(days[0])}` : "まだ訪れていません"));
+    if (found?.hits.length && !found.named) box.append(hitNote(found));
     row.append(box, el("b", "", `${days.length}回`));
     return row;
-  }) : [el("p", "", "日記に「@箱根湯本駅」のように書くと、その場所が登録されます。")]));
+  }) : [el("p", "", words.length ? "当てはまるスポットはありません。" : "日記に「@箱根湯本駅」のように書くと、その場所が登録されます。")]));
+  return list.length;
 }
 
 const shortDate = (key) => formatDate(key).replace(/\(.\)$/, "");
@@ -841,18 +898,23 @@ function renderSearch() {
   const total = foundTrips.length + foundSpots.length + found.length;
   $("search-count").textContent = !total ? "見つかりませんでした。"
     : found.length > MAX_RESULTS ? `${total}件（日記は新しい${MAX_RESULTS}件を表示）` : `${total}件`;
-  const row = (note, text, onClick) => {
+  // labels: [種類, 文字]。種類は diary / trip / in-trip / spot
+  const row = (labels, note, text, onClick) => {
     const b = button("result", "", onClick);
     const box = el("div");
-    box.append(el("small", "", note), marked(text, words));
+    const head = el("small");
+    head.append(...labels.map(([kind, label]) => el("span", `tag ${kind}`, label)), el("span", "", note));
+    box.append(head, marked(text, words));
     b.append(box);
     return b;
   };
   $("results").replaceChildren(
-    ...foundTrips.map((t) => row(`まとめ・${rangeText(t)}`, t.title, () => openTrip(t.id))),
-    ...foundSpots.map((s) => row(`スポット・${visitDays(s, entries, todayKey()).length}回`, s.name, () => openSpot(s.id))),
+    ...foundTrips.map((t) => row([["trip", "まとめ"]], rangeText(t), t.title, () => openTrip(t.id))),
+    ...foundSpots.map((s) => row([["spot", "スポット"]], `${visitDays(s, entries, todayKey()).length}回`, s.name, () => openSpot(s.id))),
     ...found.slice(0, MAX_RESULTS).map((e) => {
-      const b = row(`${formatDate(e.date)} ${e.time}`, e.text, () => goToEntry(e));
+      // まとめの期間に入っている日記には、そのまとめの名前を付ける
+      const inTrips = tripsOn(e.date).map((t) => ["in-trip", t.title]);
+      const b = row(inTrips.length ? inTrips : [["diary", "日記"]], `${formatDate(e.date)} ${e.time}`, e.text, () => goToEntry(e));
       if (e.photos.length) b.append(thumbImage(e.photos[0]));
       return b;
     }));
@@ -1106,6 +1168,7 @@ async function openLineImport(file) {
     return label;
   }));
   $("line-note").textContent = (result.photos ? `写真・動画${result.photos}件は、LINEのファイルに中身が入っていないため取り込めません。` : "") +
+    (result.notes.length ? `ノート${result.notes.length}件も、作った印だけで本文が入っていません。` : "") +
     "スタンプは入りません。";
   renderLineImport();
   $("line-import").showModal();

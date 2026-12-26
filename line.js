@@ -10,6 +10,12 @@ const DATE_LINE = /^(\d{4})[./](\d{1,2})[./](\d{1,2})\s*(?:[(（][^)）]{1,4}[)�
 const PHOTO = /^\[(写真|動画|アルバム|Photo|Video|Album)\]/i;
 const NOT_WORDS = /^\[[^\]\n]{1,12}\]$|^☎|メッセージの送信を取り消しました。?$/;
 
+// パソコン版は [ ] を付けず「画像」とだけ書く。案内も、本人の発言と同じ形で並ぶ
+const PLAIN_PHOTO = /^(画像|写真|動画)$/;
+const PLAIN_OTHER = /^(スタンプ|ファイル|連絡先|位置情報|ボイスメッセージ)$/;
+const NOTE = /^(新しいノートを作成しました|ノートをシェアしました|ノートを作成しました)。?$/;
+const NOTICE = /^グループの設定が変更されました。|^.{1,40}が(グループのプロフィール画像を変更しました|グループ名を.*変更しました|QRコードやリンクを使ったグループへの招待を.*しました|グループに参加しました|グループを退会しました)。?$/;
+
 const pad = (n) => String(n).padStart(2, "0");
 
 function readTime(m) {
@@ -63,7 +69,7 @@ function spacedNames(bodies) {
   return names.sort((x, y) => y.length - x.length);
 }
 
-/** → { messages: [{ id, date, time, name, text, createdAt }], photos: 入らなかった写真・動画の数 } 。LINE の履歴でなければ null */
+/** → { messages: [{ id, date, time, name, text, createdAt }], photos: 入らなかった写真・動画の数, notes: 本文の無いノートの印がある日 } 。LINE の履歴でなければ null */
 export function parseLine(source) {
   const lines = source.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
   const tabbed = lines.some((l) => TAB_LINE.test(l));
@@ -107,11 +113,14 @@ export function parseLine(source) {
   const messages = [];
   const seen = new Map();
   let photos = 0;
+  const notes = [];
   for (const r of raw) {
     let text = r.text.trim();
     // スマホ版は、改行のある本文だけを " " で囲む
     if (text.includes("\n") && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1).replaceAll('""', '"').trim();
-    if (PHOTO.test(text)) { photos++; continue; }
+    if (PHOTO.test(text) || (!tabbed && PLAIN_PHOTO.test(text))) { photos++; continue; }
+    if (NOTE.test(text)) { notes.push(r.date); continue; }
+    if (NOTICE.test(text) || (!tabbed && PLAIN_OTHER.test(text))) continue;
     text = text.replace(/^\[(ノート|Notes?)\]\s*(?=\S)/i, "");
     if (!r.name || !text || NOT_WORDS.test(text)) continue; // 名前の無い行は「参加しました」などの案内
     const base = [r.date, r.time, r.name, text].join("\n");
@@ -124,5 +133,5 @@ export function parseLine(source) {
       createdAt: new Date(y, mo - 1, d, h, mi).getTime() + (messages.length % 60000),
     });
   }
-  return { messages, photos };
+  return { messages, photos, notes };
 }
