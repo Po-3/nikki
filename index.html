@@ -36,11 +36,21 @@
     </div>
     <div class="weekdays" aria-hidden="true"></div>
     <div id="weeks"><div id="track"></div></div>
+    <div id="view-bar">
+      <button id="view-prev" class="icon" type="button" aria-label="前の月" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button id="view-toggle" type="button" aria-controls="weeks"><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg><span></span></button>
+      <button id="view-next" class="icon" type="button" aria-label="次の月" hidden><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
   </header>
 
   <main id="timeline" tabindex="-1"></main>
 
   <form id="composer">
+    <div id="draft-when" hidden>
+      <label><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="draft-when-text"></span><input id="draft-time" type="time" required aria-label="記録する時刻"></label>
+      <button id="when-back" type="button">5分前</button>
+      <button id="when-now" type="button" hidden>いま</button>
+    </div>
     <div id="draft-spots" class="suggest" hidden></div>
     <div id="draft-photos" class="tray" hidden></div>
     <button id="add-photo" class="icon" type="button" aria-label="写真を付ける"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg></button>
@@ -215,9 +225,13 @@
   <div class="sheet-head">
     <button class="icon" type="button" aria-label="戻る" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
     <h2 id="trip-title"></h2>
+    <button id="trip-find" class="icon" type="button" aria-label="このまとめ全体から探す"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/></svg></button>
     <button id="trip-edit" class="head-text" type="button">編集</button>
   </div>
   <p id="trip-range"></p>
+  <input id="trip-query" class="query" type="search" placeholder="このまとめ全体から探す" aria-label="このまとめ全体から探すことば" autocomplete="off" enterkeyhint="search">
+  <p id="trip-found" role="status"></p>
+  <nav id="trip-nav" aria-label="何日目を見るか"></nav>
   <div id="trip-spots" class="spot-chips"></div>
   <div id="trip-days" class="days"></div>
 </dialog>
@@ -227,9 +241,13 @@
     <input id="trip-name" type="text" required maxlength="40" placeholder="年末年始の旅" aria-label="名前" autocomplete="off">
     <div class="row">
       <label>はじまり<input id="trip-start" type="date" required></label>
-      <label>おわり<input id="trip-end" type="date" required></label>
+      <label class="clock">出発の時刻<input id="trip-start-time" type="time"></label>
     </div>
-    <p>この期間に書いた日記が、自動でまとまります。</p>
+    <div class="row">
+      <label>おわり<input id="trip-end" type="date" required></label>
+      <label class="clock">帰宅の時刻<input id="trip-end-time" type="time"></label>
+    </div>
+    <p>この期間に書いた日記が、自動でまとまります。時刻は空のままでもかまいません。入れると、出発の前と帰宅のあとの日記は外れます。</p>
     <div class="row">
       <button id="trip-delete" class="text danger" type="button">削除</button>
       <span class="spacer"></span>

@@ -37,6 +37,16 @@ export const isDateKey = (s) =>
 
 export const isTime = (s) => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 
+/** 文の先頭に書いた時刻（「21:05到着」「AM1:19」「9時5分」）を "21:05" の形で返す。なければ null */
+export const leadingTime = (text) => {
+  const m = text.normalize("NFKC").trimStart().match(/^(AM|PM)?\s*(\d{1,2})(?::(\d{2})(?![\d:])|時(\d{1,2})分)/i);
+  if (!m) return null;
+  let h = Number(m[2]);
+  if (m[1]) h = h % 12 + (m[1].toUpperCase() === "PM" ? 12 : 0);
+  const time = `${pad(h)}:${pad(m[3] ?? m[4])}`;
+  return isTime(time) ? time : null;
+};
+
 /** 初日を1として、何日目か */
 export const dayNumber = (start, key) => {
   const utc = (k) => { const d = fromKey(k); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
