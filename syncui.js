@@ -17,7 +17,7 @@ const clock = (ms) => {
 
 /** 設定の入口に出す、同期のひとこと */
 function renderBrief() {
-  const { phase, email, lost, error, running, okAt, pending } = state;
+  const { phase, email, lost, error, running, okAt, pending, waiting } = state;
   const [text, alert] =
     lost ? ["ログインが切れています", true]
     : phase === "setup" ? ["あとは合言葉を決めるだけです", true]
@@ -25,6 +25,7 @@ function renderBrief() {
     : phase === "loading" ? ["確認しています…", false]
     : phase === "off" ? (email || error ? ["止まっています", true] : ["使っていません", false])
     : error && navigator.onLine ? ["同期できていません", true]
+    : waiting && !running ? [`送信待ちの日記：${waiting}件`, false]
     : pending && !running ? [`まだ送っていない変更：${pending}件`, false]
     : running || !okAt ? ["同期しています…", false]
     : [`最後に同期：${clock(okAt)}`, false];
@@ -54,7 +55,8 @@ export function renderSync() {
   const lines = [];
   if (state.running) lines.push("同期しています…");
   else if (state.okAt) lines.push(`最後に同期：${clock(state.okAt)}`);
-  if (state.pending) lines.push(`まだ送っていない変更：${state.pending}件`);
+  if (state.waiting) lines.push(`送信待ちの日記：${state.waiting}件（つながると、自動で送ります）`);
+  else if (state.pending) lines.push(`まだ送っていない変更：${state.pending}件`);
   if (state.photosLeft) lines.push(`写真を同期しています：残り${state.photosLeft}枚`);
   else if (state.photosMissing) lines.push(`まだ届いていない写真：${state.photosMissing}枚（撮った端末で「にっき」を開くと届きます）`);
   if (state.unreadable) lines.push(`読めないものが${state.unreadable}件ありました。`);
@@ -128,6 +130,7 @@ export function startSyncUi(given, hooks) {
     ...hooks,
     changed() {
       renderSync();
+      hooks.changed();
       if (state.lost && !warned) { warned = true; toast("同期のログインが切れました。", "ログインする", hooks.open); }
       if (!state.lost) warned = false;
     },

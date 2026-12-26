@@ -13,7 +13,7 @@ const TRACK_KEY = "nikki-sync-user";
 const BUCKET = "nikki-photos";
 
 /** phase: loading（確認中）/ off（ログインしていない）/ setup（合言葉を決める）/ locked（合言葉を入れる）/ on（同期中） */
-export const state = { phase: "loading", email: "", running: false, okAt: 0, error: "", pending: 0, photosLeft: 0, photosMissing: 0, unreadable: 0, lost: false };
+export const state = { phase: "loading", email: "", running: false, okAt: 0, error: "", pending: 0, photosLeft: 0, photosMissing: 0, unreadable: 0, waiting: 0, lost: false };
 let hooks = { changed() {}, pulled() {}, photo() {} };
 const set = (patch) => { Object.assign(state, patch); hooks.changed(); };
 
@@ -296,7 +296,13 @@ export async function syncNow() {
   clearTimeout(retryTimer);
   if (state.phase !== "on") return false;
   if (state.running) { again = true; return false; }
-  if (navigator.onLine === false) { set({ error: "圏外です。つながったら同期します。", pending: await db.count("outbox") }); return false; }
+  if (navigator.onLine === false) {
+    set({ error: "圏外です。つながったら、自動で送ります。", pending: await db.count("outbox") });
+    // 「つながった」という知らせが来ない端末があるので、ときどき自分でも確かめる（圏外の間は通信しない）
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { if (!document.hidden) syncNow(); }, 10000);
+    return false;
+  }
   set({ running: true });
   let ok = false;
   try {
@@ -452,17 +458,25 @@ async function syncPhotos() {
         set({ photosLeft: left });
         if (left) checkSize = true;
         let bytes = left ? (await usage()).bytes : 0;
+        let failed = null;
         await inThrees(jobs, async (id) => {
           if (state.phase !== "on" || keyId !== forKey) return false;
-          if (have.has(id)) { if (!(await sendPhoto(id))) missing++; }
-          else {
-            // 新しい日記の写真から受け取る。上限に近づいたら、残りは小さい版だけにする
-            const got = await fetchPhoto(id, bytes < limitBytes() * ROOM);
-            bytes += got;
-            if (!got) missing++;
+          try {
+            if (have.has(id)) { if (!(await sendPhoto(id))) missing++; }
+            else {
+              // 新しい日記の写真から受け取る。上限に近づいたら、残りは小さい版だけにする
+              const got = await fetchPhoto(id, bytes < limitBytes() * ROOM);
+              bytes += got;
+              if (!got) missing++;
+            }
+          } catch (e) {
+            failed ??= e;
+            if (isNetwork(e)) return false;
+            return; // この1枚だけの問題なら、ほかの写真は続ける。失敗した分は、あとでやり直す
           }
           set({ photosLeft: --left });
         });
+        if (failed) throw failed;
         if (state.phase !== "on" || keyId !== forKey) return;
         set({ photosMissing: missing });
         // 日記から外して1日たち、この端末から掃除した写真は、クラウドからも消す
@@ -496,6 +510,14 @@ async function bringBack() {
   });
 }
 
+/** 文か写真が、まだクラウドに届いていない日記の id */
+export async function unsent(entries) {
+  if (state.phase !== "on") return new Set();
+  const [outbox, photos, marks] = await Promise.all(["outbox", "photos", "sync"].map(db.getKeys));
+  const words = new Set(outbox), here = new Set(photos), up = new Set(marks);
+  return new Set(entries.filter((e) => words.has(`entries:${e.id}`) || e.photos.some((p) => here.has(p.id) && !up.has(flag(p.id)))).map((e) => e.id));
+}
+
 /* ---------- いつ同期するか ---------- */
 
 function schedule() {
@@ -513,9 +535,9 @@ export async function start(given) {
   // 開いたとき・戻ったときに取り込み、離れるときは待たずに送る
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { if (timer) { clearTimeout(timer); timer = 0; syncNow(); } }
-    else if (Date.now() - state.okAt > 15000) syncNow();
+    else if (state.pending || state.photosLeft || state.error || Date.now() - state.okAt > 15000) { tries = 0; syncNow(); }
   });
-  addEventListener("online", () => syncNow());
+  addEventListener("online", () => { tries = 0; syncNow(); });
 
   const key = await db.getSync("key");
   if (key) write(TRACK_KEY, key.uid); // 控えを取り続ける（ログアウト中に消したものも、次に送れるように）

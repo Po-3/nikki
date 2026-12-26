@@ -85,6 +85,7 @@ header { background: #fff; padding-top: env(safe-area-inset-top); }
 .entry.with-photos .body { flex: 1; }
 .entry .words { max-width: 100%; text-align: left; background: #fff; border-radius: 10px; padding: 11px 13px; font-size: 17px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .entry .time:active, .entry .words:active { background: #faf6ee; }
+.entry .unsent { padding: 2px 9px; border-radius: 9px; background: #faf1df; color: var(--sun-ink); font-size: 12px; line-height: 1.5; }
 
 /* レイアウト（標準は上の形のまま。一覧・まとめ・スポット・見本の箱に lay-◯◯ を付ける） */
 .day-block { display: block; }

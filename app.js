@@ -1,6 +1,7 @@
 import * as db from "./db.js";
 import { hasSynced, fetchFull } from "./sync.js";
 import { startSyncUi, renderSync } from "./syncui.js";
+import { state as syncState, unsent as findUnsent } from "./sync.js";
 import { addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
 import { startStorageUi, refreshStorage } from "./storageui.js";
 import { guard } from "./rescue.js";
@@ -175,8 +176,41 @@ function entryRow(entry) {
     body.append(grid);
   }
   row.append(time, body);
+  markUnsent(row);
   return row;
 }
+
+/* ---------- まだ送れていない日記 ---------- */
+
+let unsent = new Set(); // 文か写真が、まだクラウドに届いていない日記の id
+let unsentTimer = 0;
+let unsentRun = 0;
+let stuck = false;      // 圏外などで、送れずに待っているものがあったか
+
+function markUnsent(row) {
+  const mark = row.querySelector(".unsent");
+  if (!unsent.has(row.dataset.id)) mark?.remove();
+  else if (!mark) row.querySelector(".body").append(el("small", "unsent", "送信待ち"));
+}
+
+/** つながっているときは、すぐ送り終わるので少し待ってから印を出す（書くたびにちらつかないように） */
+function watchUnsent() {
+  unsentTimer ||= setTimeout(async () => {
+    unsentTimer = 0; // 調べている間に変わった分は、もう一度調べる
+    const run = ++unsentRun;
+    try {
+      const found = await findUnsent(entries);
+      if (run !== unsentRun) return;
+      unsent = found;
+      syncState.waiting = unsent.size;
+      document.querySelectorAll(".entry[data-id]").forEach(markUnsent);
+      renderSync();
+      if (unsent.size) stuck ||= !!cannotSend();
+      else if (stuck) { stuck = false; if (syncState.phase === "on") toast("送信待ちだった日記を、すべて送りました"); }
+    } catch (e) { console.error(e); }
+  }, cannotSend() ? 150 : 1500);
+}
+const cannotSend = () => navigator.onLine === false || syncState.error;
 
 /** 「1年前の今日」など、前の年の同じ日に日記があれば出す（近い年から3つまで） */
 function pastChips() {
@@ -630,6 +664,7 @@ $("composer").addEventListener("submit", async (e) => {
   keepDraft();
   addSpots(added);
   render(entry.id);
+  if (syncState.phase === "on" && navigator.onLine === false) toast("圏外なので、この端末に保存しました。つながったら送ります");
   announceSpots(entry, added);
   if (entry.date !== selected) toast(`${formatDate(entry.date)} ${entry.time} に入れました`, "見る", () => select(entry.date));
   navigator.storage?.persist?.().catch(() => {});
@@ -1858,7 +1893,7 @@ load().then(async (ok) => {
   await takeShared();
   await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
-  await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync });
+  await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed: watchUnsent });
 }).catch(console.error);
 
 // 手元で直しているときは古いファイルが出ないよう登録しない（試すときは ?sw を付ける）
