@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>にっき</title>
+<meta name="description" content="ひとことずつ、時刻つきで残す日記">
+<meta name="theme-color" content="#ffffff">
+<meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="にっき">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="stylesheet" href="./style.css">
+<script src="./version.js"></script>
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="bar">
+      <h1 id="date"></h1>
+      <button id="open-search" class="icon" type="button" aria-label="日記を探す">
+        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+      </button>
+      <button id="open-trips" class="icon" type="button" aria-label="ふりかえりを開く">
+        <svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 4.5V18C7 18 10 18.5 12 20c2-1.5 5-2 8.5-2V4.5C17 4.5 14 5 12 6.5zM12 6.5V20"/></svg>
+      </button>
+      <button id="open-month" class="icon" type="button" aria-label="カレンダーを開く">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="17.5" rx="2.5"/><path d="M3 8h18"/><g class="dots"><circle cx="7.2" cy="11.6" r=".9"/><circle cx="10.4" cy="11.6" r=".9"/><circle cx="13.6" cy="11.6" r=".9"/><circle cx="16.8" cy="11.6" r=".9"/><circle cx="7.2" cy="14.6" r=".9"/><circle cx="10.4" cy="14.6" r=".9"/><circle cx="13.6" cy="14.6" r=".9"/><circle cx="16.8" cy="14.6" r=".9"/><circle cx="7.2" cy="17.6" r=".9"/><circle cx="10.4" cy="17.6" r=".9"/><circle cx="13.6" cy="17.6" r=".9"/></g></svg>
+      </button>
+      <button id="go-today" class="icon" type="button" aria-label="今日へ戻る">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="17.5" rx="2.5"/><path d="M3 8h18"/><circle cx="8" cy="12.5" r="1.7"/></svg>
+      </button>
+    </div>
+    <div class="weekdays" aria-hidden="true"></div>
+    <div id="weeks"><div id="track"></div></div>
+  </header>
+
+  <main id="timeline" tabindex="-1"></main>
+
+  <form id="composer">
+    <div id="draft-spots" class="suggest" hidden></div>
+    <div id="draft-photos" class="tray" hidden></div>
+    <button id="add-photo" class="icon" type="button" aria-label="写真を付ける"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg></button>
+    <button id="add-spot" class="icon" type="button" aria-label="スポットを書く"><svg viewBox="0 0 24 24"><path d="M12 21c4.5-4.7 7-8 7-11.2A7 7 0 0 0 5 9.8C5 13 7.5 16.3 12 21z"/><circle cx="12" cy="9.8" r="2.5"/></svg></button>
+    <textarea id="draft" rows="1" placeholder="いま、どんな感じ？" aria-label="日記を書く"></textarea>
+    <button id="send" type="submit" aria-label="残す" disabled>
+      <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+    </button>
+  </form>
+</div>
+
+<dialog id="month" aria-labelledby="month-title">
+  <div class="sheet-head">
+    <button id="prev-month" class="icon" type="button" aria-label="前の月"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 id="month-title" aria-live="polite"></h2>
+    <button id="next-month" class="icon" type="button" aria-label="次の月"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  </div>
+  <div class="weekdays" aria-hidden="true"></div>
+  <div id="month-grid"></div>
+  <button id="open-settings" class="text wide" type="button">見た目・控え</button>
+</dialog>
+
+<dialog id="search" class="tall" aria-label="日記を探す">
+  <form id="search-form" class="sheet-head">
+    <input id="query" type="search" placeholder="ことばで探す" aria-label="探すことば" autocomplete="off" enterkeyhint="search">
+    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </form>
+  <p id="search-count" role="status"></p>
+  <div id="results"></div>
+</dialog>
+
+<dialog id="settings" class="tall" aria-labelledby="settings-title">
+  <div class="sheet-head">
+    <span class="icon"></span>
+    <h2 id="settings-title">見た目・控え</h2>
+    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <h3>レイアウト</h3>
+  <div id="layouts"></div>
+  <h3>並び順</h3>
+  <div class="tabs">
+    <button id="order-old" type="button">朝から順に</button>
+    <button id="order-new" type="button">新しい順に</button>
+  </div>
+  <h3>控え</h3>
+  <div class="backup">
+    <p>日記はこの端末の中だけに保存されます。機種変更の前や、ときどき控えを書き出してください（写真も入ります）。</p>
+    <div class="row">
+      <button id="export" class="text" type="button">控えを書き出す</button>
+      <button id="import" class="text" type="button">控えを読み込む</button>
+    </div>
+    <input id="import-file" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" hidden>
+    <small id="version"></small>
+  </div>
+</dialog>
+
+<dialog id="trips" class="tall" aria-labelledby="trips-title">
+  <div class="sheet-head">
+    <span class="icon"></span>
+    <h2 id="trips-title">ふりかえり</h2>
+    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="tabs">
+    <button id="tab-trips" type="button" aria-pressed="true">まとめ</button>
+    <button id="tab-spots" type="button" aria-pressed="false">スポット</button>
+  </div>
+  <div id="trips-panel">
+    <button id="new-trip" class="text primary wide" type="button">新しいまとめを作る</button>
+    <div id="trip-list"></div>
+  </div>
+  <div id="spots-panel" hidden>
+    <div class="row">
+      <button id="sort-recent" class="text" type="button" aria-pressed="true">最近行った順</button>
+      <button id="sort-count" class="text" type="button" aria-pressed="false">回数が多い順</button>
+    </div>
+    <div id="spot-list"></div>
+  </div>
+</dialog>
+
+<dialog id="trip" class="tall" aria-labelledby="trip-title">
+  <div class="sheet-head">
+    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h2 id="trip-title"></h2>
+    <button id="trip-edit" class="plain" type="button">編集</button>
+  </div>
+  <p id="trip-range"></p>
+  <div id="trip-spots" class="spot-chips"></div>
+  <div id="trip-days" class="days"></div>
+</dialog>
+
+<dialog id="trip-editor" aria-label="まとめの名前と期間">
+  <form id="trip-form">
+    <input id="trip-name" type="text" required maxlength="40" placeholder="年末年始の旅" aria-label="名前" autocomplete="off">
+    <div class="row">
+      <label>はじまり<input id="trip-start" type="date" required></label>
+      <label>おわり<input id="trip-end" type="date" required></label>
+    </div>
+    <p>この期間に書いた日記が、自動でまとまります。</p>
+    <div class="row">
+      <button id="trip-delete" class="text danger" type="button">削除</button>
+      <span class="spacer"></span>
+      <button class="text" type="button" data-close>やめる</button>
+      <button class="text primary" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="spot" class="tall" aria-labelledby="spot-title">
+  <div class="sheet-head">
+    <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h2 id="spot-title"></h2>
+    <button id="spot-edit" class="plain" type="button">編集</button>
+  </div>
+  <dl id="spot-facts"></dl>
+  <div id="spot-days" class="days"></div>
+</dialog>
+
+<dialog id="spot-editor" aria-label="スポットの名前">
+  <form id="spot-form">
+    <label>名前<input id="spot-name" type="text" required maxlength="40" autocomplete="off"></label>
+    <label>ほかの呼び方（「、」で区切る）<input id="spot-aliases" type="text" placeholder="湯本駅、湯本" autocomplete="off"></label>
+    <p>日記にこの名前が出てくると、自動でつながります。削除しても日記は消えません。</p>
+    <div class="row">
+      <button id="spot-delete" class="text danger" type="button">削除</button>
+      <span class="spacer"></span>
+      <button class="text" type="button" data-close>やめる</button>
+      <button class="text primary" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="editor" aria-label="日記を直す">
+  <form id="edit-form">
+    <div class="row">
+      <input id="edit-date" type="date" required aria-label="日付">
+      <input id="edit-time" type="time" required aria-label="時刻">
+    </div>
+    <textarea id="edit-text" rows="5" aria-label="本文"></textarea>
+    <div id="edit-spots" class="suggest" hidden></div>
+    <div id="edit-photos" class="tray" hidden></div>
+    <div class="row">
+      <button id="edit-add-photo" class="icon" type="button" aria-label="写真を付ける"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg></button>
+      <button id="edit-delete" class="text danger" type="button">削除</button>
+      <span class="spacer"></span>
+      <button id="edit-cancel" class="text" type="button">やめる</button>
+      <button class="text primary" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="viewer" aria-label="写真">
+  <div id="viewer-track" tabindex="0"></div>
+  <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</dialog>
+
+<input id="photo-file" type="file" accept="image/*" multiple hidden>
+
+<div id="toast" role="status" popover="manual"><span></span><button type="button" hidden></button></div>
+</body>
+</html>
