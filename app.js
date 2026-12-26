@@ -12,7 +12,7 @@ const DRAFT_KEY = "nikki-draft";
 const DRAFT_PHOTOS_KEY = "nikki-draft-photos";
 const DRAFT_WHEN_KEY = "nikki-draft-when";
 
-let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h }], createdAt, updatedAt }
+let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h }], fixes: [{ from, to, kept }], createdAt, updatedAt }
 let trips = [];            // まとめ { id, title, start, end, updatedAt }。日記とは日付だけでつながる
 let spots = [];            // 場所の名前（形は spots.js を参照）
 let selected = todayKey(); // 表示している日
@@ -694,6 +694,11 @@ const rangeText = (t) => {
 /** 出発・帰宅の時刻が決めてあれば、その前後の日記は含めない */
 const inTrip = (t, e) => t.start <= e.date && e.date <= t.end &&
   !(t.startTime && e.date === t.start && timeOf(e) < t.startTime) && !(t.endTime && e.date === t.end && timeOf(e) > t.endTime);
+/** 一覧に付けるラベル。まとめに入っている日記はまとめの名前、ふだんの日記は「日記」 */
+const whereTags = (e) => {
+  const inTrips = trips.filter((t) => inTrip(t, e)).map((t) => ["in-trip", t.title]);
+  return inTrips.length ? inTrips : [["diary", "日記"]];
+};
 /** 旅の中では、寝る前に書いた夜中の分（朝4時まで）を前の日の続きとして読む。日記の日付は変えない */
 const tripDayOf = (t, e) => timeOf(e) < "04:00" && e.date > t.start ? addDays(e.date, -1) : e.date;
 const entriesIn = (t) => entries.filter((e) => inTrip(t, e)).sort(inOrder);
@@ -739,6 +744,7 @@ function renderUnits() {
   $("tab-trips").textContent = words.length ? `まとめ ${nTrips}件` : "まとめ";
   $("tab-spots").textContent = words.length ? `スポット ${nSpots}件` : "スポット";
   $("new-trip").hidden = words.length > 0;
+  renderFixes();
 }
 
 function renderTrips() {
@@ -937,6 +943,70 @@ $("trip-delete").addEventListener("click", async () => {
 });
 
 for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
+
+/* ---------- なおし（打ち間違いかもしれない所） ---------- */
+
+// 候補は日記が持つ fixes: [{ from, to, kept }]。kept は「無視する」を選んだ印（そこにはもう提案しない）
+const openFixes = (e) => (e.fixes ?? []).filter((f) => !f.kept && e.text.includes(f.from));
+const sameFix = (a) => (b) => a.from === b.from && a.to === b.to;
+/** 前に出した候補と同じか、「無視する」を選んだ所に重なる候補（言い方だけ変えたものなど） */
+const alreadySeen = (e, f) => (e.fixes ?? []).some((x) => {
+  if (sameFix(f)(x)) return true;
+  const [a, b] = [e.text.indexOf(x.from), e.text.indexOf(f.from)];
+  return x.kept && a >= 0 && a < b + f.from.length && b < a + x.from.length;
+});
+const withFixes = ({ fixes, ...e }, next) => ({ ...e, ...(next.length && { fixes: next }) });
+const fixed = (e, f) => withFixes({ ...e, text: e.text.replace(f.from, () => f.to) }, e.fixes.filter((x) => !sameFix(f)(x)));
+
+/** 日記をまとめて書き換えて保存する。そのあと別の直しが入っていなければ、元に戻せる */
+async function changeEntries(changed, message) {
+  const before = new Map(entries.map((e) => [e.id, e]));
+  const next = changed.map((e) => ({ ...e, updatedAt: stamp(before.get(e.id)) }));
+  if (!(await attempt(() => db.putAll({ entries: next })))) return;
+  entries = merge(entries, next);
+  refresh();
+  toast(message, "元に戻す", async () => {
+    const back = next.flatMap((n) => {
+      const now = entries.find((e) => e.id === n.id);
+      const old = before.get(n.id);
+      return now?.text === n.text ? [{ ...withFixes(now, old.fixes), text: old.text, updatedAt: stamp(now) }] : [];
+    });
+    if (!(await attempt(() => db.putAll({ entries: back })))) return;
+    entries = merge(entries, back);
+    refresh();
+  });
+}
+
+function renderFixes() {
+  const words = unitWords();
+  const list = entries.filter((e) => openFixes(e).length && (!words.length || matches(e.text, words))).sort((a, b) => inOrder(b, a));
+  const n = list.reduce((sum, e) => sum + openFixes(e).length, 0);
+  $("tab-fixes").textContent = words.length ? `なおし ${n}件` : n ? `なおし ${n}` : "なおし";
+  $("fix-lead").textContent = n ? "打ち間違いかもしれない所です。「直す」で書き換え、「無視する」でもう提案しません。別の言葉に直すときは、文章を押してください。"
+    : words.length ? "当てはまる候補はありません。" : "打ち間違いの候補はありません。";
+  $("fix-all").hidden = n < 2;
+  $("fix-all").textContent = `${n}件をぜんぶ直す`;
+  $("fix-all").onclick = () => changeEntries(list.map((e) => openFixes(e).reduce((x, f) => (x.text.includes(f.from) ? fixed(x, f) : x), e)), `${n}件を直しました`);
+  $("fix-list").replaceChildren(...list.flatMap((e) => openFixes(e).map((f) => {
+    const box = el("div", "fix");
+    const head = el("small");
+    head.append(...whereTags(e).map(([kind, label]) => el("span", `tag ${kind}`, label)), el("span", "", `${formatDate(e.date)} ${timeOf(e)}`));
+    // 長い日記は、前後だけを見せる
+    const at = e.text.indexOf(f.from);
+    const front = [...e.text.slice(0, at)], back = [...e.text.slice(at + f.from.length)];
+    const text = button("fix-text", "", () => openEditor(e));
+    text.append(front.length > 30 ? "…" + front.slice(-24).join("") : front.join(""), el("del", "", f.from), el("ins", "", f.to || "（消す）"),
+      back.length > 40 ? back.slice(0, 32).join("") + "…" : back.join(""));
+    const row = el("div", "row");
+    const keep = button("text", `「${f.from}」への提案を無視する`, () => changeEntries([withFixes(e, e.fixes.map((x) => (sameFix(f)(x) ? { ...x, kept: true } : x)))], "無視しました。ここにはもう提案しません"));
+    keep.textContent = "無視する";
+    const fix = button("text primary", `「${f.from}」を「${f.to}」に直す`, () => changeEntries([fixed(e, f)], "直しました"));
+    fix.textContent = "直す";
+    row.append(keep, fix);
+    box.append(head, text, row);
+    return box;
+  })));
+}
 
 /* ---------- スポット ---------- */
 
@@ -1146,9 +1216,9 @@ $("spot-delete").addEventListener("click", async () => {
 
 $("sort-recent").addEventListener("click", () => { spotSort = "recent"; renderSpots(); });
 $("sort-count").addEventListener("click", () => { spotSort = "count"; renderSpots(); });
-for (const which of ["trips", "spots"]) {
+for (const which of ["trips", "spots", "fixes"]) {
   $(`tab-${which}`).addEventListener("click", () => {
-    for (const w of ["trips", "spots"]) {
+    for (const w of ["trips", "spots", "fixes"]) {
       $(`${w}-panel`).hidden = w !== which;
       $(`tab-${w}`).setAttribute("aria-pressed", w === which);
     }
@@ -1201,9 +1271,7 @@ function renderSearch() {
     ...foundTrips.map((t) => row([["trip", "まとめ"]], rangeText(t), t.title, () => openTrip(t.id))),
     ...foundSpots.map((s) => row([["spot", "スポット"]], `${visitDays(s, entries, todayKey()).length}回`, s.name, () => openSpot(s.id))),
     ...found.slice(0, MAX_RESULTS).map((e) => {
-      // まとめの期間に入っている日記には、そのまとめの名前を付ける
-      const inTrips = trips.filter((t) => inTrip(t, e)).map((t) => ["in-trip", t.title]);
-      const b = row(inTrips.length ? inTrips : [["diary", "日記"]], `${formatDate(e.date)} ${timeOf(e)}`, e.text, () => goToEntry(e));
+      const b = row(whereTags(e), `${formatDate(e.date)} ${timeOf(e)}`, e.text, () => goToEntry(e));
       if (e.photos.length) b.append(thumbImage(e.photos[0]));
       return b;
     }));
@@ -1393,6 +1461,8 @@ const isPhoto = (p) => p && /^\d+-\w+$/.test(p.id) && p.w > 0 && p.h > 0;
 const isEntry = (x) => x && typeof x.id === "string" && x.id && isDateKey(x.date) && isTime(x.time) &&
   typeof x.text === "string" && Array.isArray(x.photos) && x.photos.every(isPhoto) && (x.text || x.photos.length) &&
   Number.isFinite(x.createdAt) && Number.isFinite(x.updatedAt);
+const isFix = (f) => f && typeof f.from === "string" && f.from && typeof f.to === "string" && f.from !== f.to;
+const cleanFixes = (list) => (Array.isArray(list) ? list.filter(isFix).map(({ from, to, kept }) => ({ from, to, ...(kept === true && { kept }) })) : []);
 const isTrip = (x) => x && typeof x.id === "string" && x.id && typeof x.title === "string" && x.title &&
   isDateKey(x.start) && isDateKey(x.end) && x.start <= x.end && Number.isFinite(x.updatedAt);
 
@@ -1416,19 +1486,29 @@ $("import-file").addEventListener("change", (e) => {
 
 async function importBackup(file) {
   const fresh = !entries.length; // 日記がまだ無い端末なら、引き継ぎとして見た目も移す
-  let zip, newEntries, newTrips, newSpots, look;
+  let zip, newEntries, newTrips, newSpots, look, nFixes = 0;
   try {
     zip = await readZip(file);
     const data = JSON.parse(new TextDecoder().decode(await zip.get("nikki.json")()));
     if (data.app !== "nikki" || !data.entries.every(isEntry) || !data.trips.every(isTrip) || !data.spots.every(isSpot)) throw new Error("not a nikki backup");
     look = data.look;
     newEntries = newerThan(entries, data.entries)
-      .map(({ id, date, time, timeSet, text, photos, createdAt, updatedAt }) => ({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h }) => ({ id, w, h })), createdAt, updatedAt }));
+      .map(({ id, date, time, timeSet, text, photos, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h }) => ({ id, w, h })), createdAt, updatedAt }, cleanFixes(fixes)));
     newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(spots, data.spots)
       .filter((x) => { const s = findByName(x.name); return !s || s.id === x.id; })
       .map(({ id, name, aliases, excluded, updatedAt }) => ({ id, name, aliases, excluded, updatedAt }));
+    // 打ち間違いの候補 [{ id: 日記, from, to }]。前に出したもの、無視した所、もう直っているものは足さない
+    for (const [id, list] of Map.groupBy(Array.isArray(data.fixes) ? data.fixes.filter(isFix) : [], (f) => f.id)) {
+      const incoming = newEntries.find((x) => x.id === id);
+      const e = incoming ?? entries.find((x) => x.id === id);
+      const add = e ? cleanFixes(list).filter((f) => e.text.includes(f.from) && !alreadySeen(e, f)) : [];
+      if (!add.length) continue;
+      nFixes += add.length;
+      const next = { ...e, fixes: [...(e.fixes ?? []), ...add], updatedAt: incoming ? e.updatedAt : stamp(e) };
+      newEntries = incoming ? newEntries.map((x) => (x === incoming ? next : x)) : [...newEntries, next];
+    }
   } catch (err) {
     console.error(err);
     return toast("このファイルは、にっきの控えとして読めませんでした。");
@@ -1469,6 +1549,11 @@ async function importBackup(file) {
   }
   refresh();
   navigator.storage?.persist?.().catch(() => {});
+  if (nFixes) return toast(`打ち間違いの候補${nFixes}件を読み込みました`, "見る", () => {
+    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    $("open-trips").click();
+    $("tab-fixes").click();
+  });
   toast(`${countText(newEntries, newTrips, newSpots)}を読み込みました` + (missing ? `（写真${missing}枚は控えに入っていませんでした）` : ""));
 }
 

@@ -207,6 +207,7 @@
   <div class="tabs">
     <button id="tab-trips" type="button" aria-pressed="true">まとめ</button>
     <button id="tab-spots" type="button" aria-pressed="false">スポット</button>
+    <button id="tab-fixes" type="button" aria-pressed="false">なおし</button>
   </div>
   <div id="trips-panel">
     <button id="new-trip" class="text primary wide" type="button">新しいまとめを作る</button>
@@ -218,6 +219,11 @@
       <button id="sort-count" class="text" type="button" aria-pressed="false">回数が多い順</button>
     </div>
     <div id="spot-list"></div>
+  </div>
+  <div id="fixes-panel" hidden>
+    <p id="fix-lead"></p>
+    <button id="fix-all" class="text wide" type="button"></button>
+    <div id="fix-list"></div>
   </div>
 </dialog>
 

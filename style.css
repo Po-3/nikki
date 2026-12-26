@@ -188,10 +188,10 @@ dialog.tall { padding-bottom: 0; }
 #trip-found { white-space: pre-line; padding-bottom: 12px; text-align: center; color: var(--sub); font-size: 13px; line-height: 1.6; }
 #trip-found:empty { display: none; }
 ::highlight(trip-hit) { background-color: #ffe08a; color: #3a2c08; }
-.tabs { display: grid; grid-template-columns: 1fr 1fr; background: #f3f2f0; border-radius: 12px; padding: 3px; margin: 4px 0 12px; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); background: #f3f2f0; border-radius: 12px; padding: 3px; margin: 4px 0 12px; }
 .tabs button { min-height: 42px; border-radius: 10px; font-size: 15px; }
 .tabs [aria-pressed=true] { background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
-#trip-list, #spot-list { padding: 6px 0 calc(14px + env(safe-area-inset-bottom)); }
+#trip-list, #spot-list, #fix-list { padding: 6px 0 calc(14px + env(safe-area-inset-bottom)); }
 
 /* スポット */
 .link { display: inline; font: inherit; text-align: left; color: #2f6b57; text-decoration: underline; text-decoration-color: #9cc3b4; text-decoration-thickness: 2px; text-underline-offset: 4px; padding: 4px 0; margin: -4px 0; white-space: pre-wrap; }
@@ -216,6 +216,16 @@ dialog.tall { padding-bottom: 0; }
 .trip-day b { font-size: 17px; font-weight: 600; }
 .trip-day { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 44px; padding: 14px 2px 10px; font-size: 15px; text-align: left; }
 .trip-day small { color: #5f5b56; font-size: 13px; }
+
+/* なおし（打ち間違いかもしれない所） */
+#fix-lead { color: var(--sub); font-size: 13px; line-height: 1.6; padding: 2px 2px 10px; }
+.fix { padding: 14px 2px; border-top: 1px solid var(--line); }
+.fix small { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--sub); }
+.fix .fix-text { display: block; width: 100%; padding: 8px 0 12px; text-align: left; font-size: 16px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fix del { background: #fbe9e5; color: #8f3424; border-radius: 3px; text-decoration-thickness: 1.5px; }
+.fix ins { background: #dcebe4; color: #1f4c3d; border-radius: 3px; text-decoration: none; font-weight: 600; margin-left: 4px; }
+.fix .row { gap: 8px; }
+.fix .row .text { flex: 1; min-height: 44px; }
 
 /* 検索 */
 .query { flex: 1; min-width: 0; height: 44px; border: 0; border-radius: 22px; background: #f3f2f0; padding: 0 16px; font-size: 17px; -webkit-appearance: none; appearance: none; }
