@@ -87,11 +87,31 @@ export function spotsIn(entry) {
 
 export const mentions = (entry, spot) => spotsIn(entry).some((x) => x.spot.id === spot.id);
 
+/** 日記を、出てくるスポットごとに分ける。スポットの id → 日記（渡した順） */
+export function bySpot(entries) {
+  const map = new Map();
+  for (const e of entries) for (const id of new Set(spotsIn(e).map((x) => x.spot.id))) {
+    if (!map.has(id)) map.set(id, []);
+    map.get(id).push(e);
+  }
+  return map;
+}
+
+// すべての日記を分けた結果。スポットごとに全部の日記を見直すと、日記が増えたときに画面が何秒も止まるので、
+// 日記（入れ替わったか、増えたか）と名前の一覧（cache）が変わるまで使い回す
+let written = {};
+function writtenIn(entries) {
+  if (written.entries !== entries || written.count !== entries.length || written.cache !== cache) {
+    written = { entries, count: entries.length, cache, map: bySpot(entries) };
+  }
+  return written.map;
+}
+
 /** 訪れた日（新しい順）。同じ日に何度書いても1回。先の予定と「数えない」にしたものは除く */
 export function visitDays(spot, entries, today) {
   const days = new Set();
-  for (const e of entries) {
-    if (e.date <= today && !spot.excluded.includes(e.id) && mentions(e, spot)) days.add(e.date);
+  for (const e of writtenIn(entries).get(spot.id) ?? []) {
+    if (e.date <= today && !spot.excluded.includes(e.id)) days.add(e.date);
   }
   return [...days].sort().reverse();
 }

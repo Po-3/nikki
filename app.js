@@ -6,7 +6,7 @@ import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, thumbImage, sweep, ar
 import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./storageui.js";
 import { guard, keepKeyboard } from "./rescue.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
-import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
+import { setIndex, findAuto, findByName, spotsIn, bySpot, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
@@ -1950,9 +1950,9 @@ let spotSort = "recent";
 function renderSpots() {
   const today = todayKey();
   const words = unitWords();
-  const candidates = words.length ? entries.filter((e) => hasAny(e.text, words)).sort(inOrder) : [];
+  const candidates = bySpot(words.length ? entries.filter((e) => hasAny(e.text, words)).sort(inOrder) : []);
   const list = spots
-    .map((s) => ({ s, found: words.length ? searchUnit([s.name, ...s.aliases], candidates.filter((e) => mentions(e, s)), words) : undefined }))
+    .map((s) => ({ s, found: words.length ? searchUnit([s.name, ...s.aliases], candidates.get(s.id) ?? [], words) : undefined }))
     .filter((x) => x.found !== null)
     .map((x) => ({ ...x, days: visitDays(x.s, entries, today) }));
   const recent = (a, b) => (b.days[0] ?? "").localeCompare(a.days[0] ?? "") || a.s.name.localeCompare(b.s.name, "ja");
