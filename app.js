@@ -6,7 +6,7 @@ import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, thumbImage, sweep, ar
 import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./storageui.js";
 import { guard, keepKeyboard } from "./rescue.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
-import { setIndex, findAuto, findByName, spotsIn, bySpot, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
+import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
@@ -56,7 +56,7 @@ let facesFrom = null, facesCount = 0;
 function faceOf(key) {
   if (facesFrom !== entries || facesCount !== entries.length) {
     [facesFrom, facesCount, faces] = [entries, entries.length, new Map()];
-    for (const e of [...entries].sort(inOrder)) for (const p of e.photos) if (p.face || !faces.has(e.date)) faces.set(e.date, p);
+    for (const e of entries.filter((x) => x.photos.length).sort(inOrder)) for (const p of e.photos) if (p.face || !faces.has(e.date)) faces.set(e.date, p);
   }
   return faces.get(key);
 }
@@ -427,6 +427,9 @@ function renderTimeline(addedId) {
 
 function render(addedId) {
   updateSpots();
+  draw(addedId);
+}
+function draw(addedId) {
   const today = selected === todayKey();
   // 今年でなければ、年は小さく上に添える（狭い画面でも日付が欠けないように）
   const [, year, day] = formatDate(selected).match(/^(\d+年)?(.+)$/);
@@ -1354,6 +1357,7 @@ function showHits(box, words) {
 }
 
 function renderUnits() {
+  updateSpots();
   const words = unitWords();
   const nTrips = renderTrips();
   const nSpots = renderSpots();
@@ -1577,6 +1581,7 @@ function goToDay(key, entryId) {
 }
 
 function renderTrip() {
+  updateSpots();
   const trip = trips.find((t) => t.id === tripId);
   if (!trip) return $("trip").close();
   $("trip-title").textContent = trip.title;
@@ -1879,7 +1884,7 @@ function setSpots(next) {
 }
 const addSpots = (added) => { if (added.length) setSpots([...savedSpots, ...added]); };
 
-/** 日記かスポットが変わっていたら、場所の名前を見つけ直す */
+/** 日記かスポットが変わっていたら、場所の名前を見つけ直す。スポットを使う画面は、描く前に必ず呼ぶ（起動の直後は、まだ全部を探し終えていない） */
 let spotsFrom = null, spotsCount = 0;
 function updateSpots() {
   if (spotsFrom === entries && spotsCount === entries.length) return;
@@ -1888,6 +1893,33 @@ function updateSpots() {
   const shown = savedSpots.filter((s) => !s.hidden);
   setIndex(shown);
   spots = [...shown, ...findAuto(entries, savedSpots)];
+}
+
+/** 起動したとき。全部の日記から場所を探すのを待たずに、見せる日の分だけ探して一覧を出す */
+function firstLook() {
+  setIndex(savedSpots.filter((s) => !s.hidden));
+  findAuto(entries.filter((e) => e.date === selected), savedSpots);
+  draw();
+}
+/** 残りの日記からも場所を探す。画面が止まらないように、少しずつ進める */
+async function findRest() {
+  const bitByBit = async (work) => {
+    let from = performance.now();
+    for (const e of entries) {
+      work(e);
+      if (performance.now() - from < 12 || document.hidden) continue; // 裏に回ると待ち時間がのびるので、続けて済ませる
+      await new Promise((done) => setTimeout(done));
+      from = performance.now();
+    }
+  };
+  await bitByBit(readPlaces);
+  // ほかの日の日記から場所と分かった名前（「〇〇到着」と何度も書いた所）が、見せている日にもあれば描き直す
+  const links = () => JSON.stringify(entries.filter((e) => e.date === selected).map((e) => spotsIn(e).map((x) => [x.from, x.to, x.spot.id])));
+  const before = links();
+  updateSpots();
+  if (links() !== before) draw();
+  renderBackupState();
+  await bitByBit(spotsIn); // 「さがす」「ふりかえり」をはじめて開くときのために
 }
 
 /** 書いたあとに、登録したことや何回目かを知らせる */
@@ -1907,6 +1939,7 @@ function suggestSpots(area, box) {
   const update = () => {
     const tag = document.activeElement === area && tagAt(area.value, area.selectionStart);
     if (!tag) { box.hidden = true; return; }
+    updateSpots();
     const query = tag.query.trim();
     const words = toWords(query);
     const today = todayKey();
@@ -1980,6 +2013,7 @@ function renderSpots() {
 const shortDate = (key) => formatDate(key).replace(/\(.\)$/, "");
 
 function renderSpot() {
+  updateSpots();
   const spot = spots.find((s) => s.id === spotId);
   if (!spot) return $("spot").close();
   const today = todayKey();
@@ -2721,6 +2755,7 @@ const GUESS_STEP = 4; // はじめに出す候補の数。書いてある日記�
 let guessLimit = GUESS_STEP;
 
 function renderSearch() {
+  updateSpots();
   const words = toWords($("query").value);
   resultWatch?.disconnect();
   $("search-filters").hidden = !words.length;
@@ -3307,10 +3342,12 @@ async function load() {
     const [e, t, s] = await Promise.all(["entries", "trips", "spots"].map(db.getAll));
     entries = e.map((x) => ({ photos: [], ...x }));
     trips = t;
-    setSpots(s);
+    savedSpots = s;
+    spotsFrom = null;
+    const first = !loaded;
     loaded = true;
     try { sessionStorage.removeItem("nikki-renewed"); } catch { /* なくてもよい */ }
-    refresh();
+    if (first && !document.querySelector("dialog[open]")) firstLook(); else refresh();
     return true;
   } catch (err) {
     console.error(err);
@@ -3350,6 +3387,7 @@ load().then(async (ok) => {
   toLatest();
   offerKeptEdit();
   await takeShared();
+  await findRest();
   await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
   await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); },

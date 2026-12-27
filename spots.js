@@ -15,14 +15,16 @@ let byName = new Map();   // 正規化した名前 → スポット
 let cache = new WeakMap();
 let autoByName = new Map(); // 正規化した名前 → 自動で見つけたスポット
 let arrived = null;         // 「〇〇到着」と何度も書いている〇〇。どこに出てきても場所とみなす
-const placesOf = new WeakMap(); // 日記 → 見つけた場所。文が変わると日記ごと新しくなるので、作り直さなくてよい
-const readPlaces = (e) => {
-  if (!placesOf.has(e)) {
-    const text = ownWords(e.text);
-    placesOf.set(e, { found: findPlaces(text), arrived: arrivedAt(text) });
+let placesOf = new Map();   // 日記の文 → 見つけた場所。日記を読み込み直しても、同じ文なら探し直さない
+/** 日記の文から場所を見つけて控える。全部の日記だと時間がかかるので、起動のときは先に少しずつ呼んでおく */
+export function readPlaces({ text }) {
+  let read = placesOf.get(text);
+  if (!read) {
+    const own = ownWords(text);
+    placesOf.set(text, read = { found: findPlaces(own), arrived: arrivedAt(own) });
   }
-  return placesOf.get(e);
-};
+  return read;
+}
 const escape = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** 日記から見つけた場所のうち、登録も「場所ではない」もしていないもの。setIndex のあとに呼ぶ */
@@ -38,6 +40,7 @@ export function findAuto(entries, saved) {
     for (const p of found) add(p.name);
     for (const n of at) days.set(n, (days.get(n) ?? new Set()).add(e.date));
   }
+  if (placesOf.size > entries.length * 2) placesOf = new Map(entries.map((e) => [e.text, readPlaces(e)])); // 消した文、直す前の文の控えを捨てる
   const often = [...days].filter(([, d]) => d.size > 1).map(([n]) => n).filter((n) => !skip.has(normalize(n)));
   often.forEach(add);
   arrived = often.length ? new RegExp(often.sort((a, b) => b.length - a.length).map(escape).join("|"), "g") : null;
