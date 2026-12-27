@@ -269,12 +269,11 @@ mark { background: var(--sun); color: var(--sun-ink); border-radius: 3px; }
 #update button { flex: none; min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--sun); color: var(--sun-ink); }
 /* 書く欄を画面いっぱいに広げる */
 .wide #app > header, .wide #timeline, .wide #app > .to-top, .wide #update { display: none; }
-.wide #composer { flex: 1; min-height: 0; align-content: stretch; padding-top: calc(8px + env(safe-area-inset-top)); display: grid; grid-template-columns: auto auto 1fr auto; grid-template-rows: auto auto auto auto 1fr auto; }
+.wide #composer { flex: 1; min-height: 0; align-content: stretch; padding-top: calc(8px + env(safe-area-inset-top)); display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto auto auto 1fr auto; }
 .wide #draft-when, .wide #draft-rescue, .wide #draft-spots, .wide #draft-photos, .wide #draft { grid-column: 1 / -1; }
 .wide #draft { grid-row: 5; max-height: none; height: 100%; margin-left: 8px; }
 .wide #add-photo { grid-area: 6 / 1; }
-.wide #add-spot { grid-area: 6 / 2; }
-.wide #send { grid-area: 6 / 4; }
+.wide #send { grid-area: 6 / 3; }
 #spot-auto { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 6px 4px 14px; margin-bottom: 8px; border-radius: 12px; background: #f3f2f0; color: var(--sub); font-size: 13px; }
 #spot-auto button { flex: none; min-height: 44px; padding: 0 10px; font-size: 14px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 #composer .rescue { flex-basis: calc(100% - 8px); margin-left: 8px; }

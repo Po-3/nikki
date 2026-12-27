@@ -4,7 +4,7 @@ import { startSyncUi, renderSync } from "./syncui.js";
 import { state as syncState, unsent as findUnsent } from "./sync.js";
 import { addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
 import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./storageui.js";
-import { guard } from "./rescue.js";
+import { guard, keepKeyboard } from "./rescue.js";
 import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { photoZoom } from "./zoom.js";
@@ -608,7 +608,7 @@ $("when-now").addEventListener("click", () => {
   renderWhen();
   keepDraft();
 });
-$("when-now").addEventListener("pointerdown", (e) => e.preventDefault()); // キーボードを閉じない
+keepKeyboard($("when-now"));
 setInterval(() => { if (when && !document.hidden) renderWhen(); }, 15000);
 
 function fitDraft() {
@@ -631,7 +631,7 @@ function setWide(on) {
 $("draft-wide").addEventListener("click", () => setWide(!document.documentElement.classList.contains("wide")));
 $("draft-hide").addEventListener("click", () => $("draft").blur());
 $("edit-hide").addEventListener("click", () => $("edit-text").blur());
-for (const id of ["draft-wide", "draft-hide", "edit-hide"]) $(id).addEventListener("pointerdown", (e) => e.preventDefault());
+keepKeyboard($("draft-wide"), $("draft-hide"), $("edit-hide"));
 
 // 写真を選んでいる間などに Android がアプリを終わらせても、書きかけが残るようにする
 function keepDraft() {
@@ -650,8 +650,7 @@ $("draft").addEventListener("keydown", (e) => {
 
 const draftGuard = guard($("draft"), $("draft-rescue"), DRAFT_LOST_KEY);
 
-// ボタンを押してもキーボードを閉じない
-$("send").addEventListener("pointerdown", (e) => e.preventDefault());
+keepKeyboard($("send"));
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
 
 let sending = false;
@@ -1240,7 +1239,7 @@ function suggestSpots(area, box) {
       b.textContent = `「${query}」を登録`;
       items.unshift(b);
     }
-    for (const b of items) b.addEventListener("pointerdown", (e) => e.preventDefault()); // キーボードを閉じない
+    keepKeyboard(...items);
     box.replaceChildren(...(items.length ? items : [el("small", "", "場所の名前を続けて書いてください")]));
     box.hidden = false;
   };
@@ -1249,17 +1248,6 @@ function suggestSpots(area, box) {
 }
 suggestSpots($("draft"), $("draft-spots"));
 suggestSpots($("edit-text"), $("edit-spots"));
-
-$("add-spot").addEventListener("pointerdown", (e) => e.preventDefault());
-$("add-spot").addEventListener("click", () => {
-  const area = $("draft");
-  area.focus();
-  if (tagAt(area.value, area.selectionStart)?.query === "") return;
-  const before = area.value.slice(0, area.selectionStart);
-  // 英数字の直後だとメールアドレスと見分けられないので、間を空ける
-  area.setRangeText((/[A-Za-z0-9._+-]$/.test(before) ? " " : "") + "@", area.selectionStart, area.selectionEnd, "end");
-  area.dispatchEvent(new Event("input"));
-});
 
 let spotSort = "recent";
 function renderSpots() {

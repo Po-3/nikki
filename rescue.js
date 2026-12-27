@@ -1,5 +1,11 @@
 // 書いていた文が消えてしまったときに、消える前の文へ戻せるようにする。
 // ふつうに直しているときは何も出さず、まとまった量が急に減ったときだけ「元に戻す」を出す
+
+/** 押しても入力欄から外れず、キーボードが閉じないボタンにする。iPhone は mousedown、Android は pointerdown で止まる */
+export function keepKeyboard(...buttons) {
+  for (const b of buttons) for (const type of ["pointerdown", "mousedown"]) b.addEventListener(type, (e) => e.preventDefault());
+}
+
 const BIG = 15; // これだけ減ったら「消えた」とみなす文字数
 
 /** 前の文から大きく減ったか。半分より多く残っていれば、ただの書き直しとみなす */
@@ -41,7 +47,7 @@ export function guard(area, bar, key) {
     if (lost && now.includes(lost)) keep(""); // 端末の「元に戻す」などで戻った
   });
   const [back, close] = bar.querySelectorAll("button");
-  for (const b of [back, close]) b.addEventListener("pointerdown", (e) => e.preventDefault()); // キーボードを閉じない
+  keepKeyboard(back, close);
   back.addEventListener("click", () => {
     // 消えたあとに書いた分も失わないよう、後ろへつなげる
     const now = area.value.trim();
