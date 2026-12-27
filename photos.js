@@ -1,4 +1,4 @@
-// 写真。本体と一覧用の小さいものを端末の中に保存し、日記のほうには { id, w, h } だけを持たせる
+// 写真。本体と一覧用の小さいものを端末の中に保存し、日記のほうには { id, w, h, taken: 撮った日時（分かるときだけ） } だけを持たせる
 import * as db from "./db.js";
 import { fromKey, isDateKey, isTime } from "./dates.js";
 
@@ -49,7 +49,8 @@ export async function addPhoto(file) {
     const thumb = await shrink(bitmap, THUMB, 0.72);
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     await db.put("photos", { id, full: full.blob, thumb: thumb.blob });
-    return { id, w: full.w, h: full.h };
+    const taken = await takenAt(file); // 縮めると撮影日時が消えるので、ここで控えておく
+    return { id, w: full.w, h: full.h, ...(taken && { taken: `${taken.date} ${taken.time}` }) };
   } finally {
     bitmap.close();
   }
@@ -171,6 +172,8 @@ function readTaken(view, base) {
   return y > "1990" && isDateKey(date) && isTime(time) ? { date, time } : null;
 }
 
+/** 「2026-12-27 11:22」の形か */
+export const isTaken = (x) => typeof x === "string" && x.length === 16 && x[10] === " " && isDateKey(x.slice(0, 10)) && isTime(x.slice(11));
 export const NEAR = 30; // 続けて撮ったとみなす間（分）
 export const minutesOf = ({ date, time }) => fromKey(date).setHours(...time.split(":")) / 60000;
 

@@ -376,6 +376,8 @@ dialog > .to-top button { right: 0; bottom: calc(14px + env(safe-area-inset-bott
 #photo-menu-image img { width: auto; height: auto; max-width: 60%; max-height: 150px; border-radius: 10px; }
 .picking .entry .words { cursor: pointer; outline: 2px dashed var(--ring); outline-offset: 2px; user-select: none; -webkit-user-select: none; }
 .picking .entry:not(:has(.words)) { opacity: .4; }
+/* いちばん下の日記まで、案内の帯（#pick）の上へ出せるようにする */
+dialog.picking::after { content: ""; display: block; flex: none; height: calc(88px + env(safe-area-inset-bottom)); }
 #pick { position: fixed; inset: auto 0 calc(14px + env(safe-area-inset-bottom)); margin: 0 auto; width: calc(100% - 28px); max-width: 532px; border: 0; border-radius: 14px; background: var(--bar); color: #fff; padding: 8px 14px 8px 8px; font-size: 15px; line-height: 1.5; }
 #pick:popover-open { display: flex; align-items: center; gap: 12px; }
 #pick img { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: 8px; }
@@ -385,6 +387,10 @@ dialog > .to-top button { right: 0; bottom: calc(14px + env(safe-area-inset-bott
 #toast:popover-open { display: flex; align-items: center; gap: 14px; }
 body > #toast { bottom: min(calc(var(--composer, 72px) + 12px + var(--kb)), calc(100% - 110px)); }
 #toast span { padding: 12px 0; white-space: pre-line; font-variant-numeric: tabular-nums; }
+/* ボタンが2つのときは、文の下に並べる */
+#toast.two:popover-open { display: grid; grid-template-columns: 1fr auto; gap: 0 18px; }
+#toast.two span { grid-column: 1 / -1; padding-bottom: 0; }
+#toast.two .also { text-align: left; }
 #toast button { min-height: 44px; flex: none; color: var(--bar-act, var(--sun)); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

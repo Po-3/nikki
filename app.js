@@ -2,7 +2,7 @@ import * as db from "./db.js";
 import { hasSynced, fetchFull } from "./sync.js";
 import { startSyncUi, renderSync } from "./syncui.js";
 import { state as syncState, unsent as findUnsent } from "./sync.js";
-import { groupByTaken, minutesOf, NEAR, addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
+import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
 import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./storageui.js";
 import { guard, keepKeyboard } from "./rescue.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
@@ -21,7 +21,7 @@ const DRAFT_WHEN_KEY = "nikki-draft-when";
 const DRAFT_LOST_KEY = "nikki-draft-lost";
 const EDIT_KEY = "nikki-edit";
 
-let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h, inside, face: カレンダーに出す写真 }], star: お気に入り, fixes: [{ from, to, kept }], createdAt, updatedAt }
+let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h, inside, face: カレンダーに出す写真, taken: 撮った日時「2026-12-27 11:22」 }], star: お気に入り, fixes: [{ from, to, kept }], createdAt, updatedAt }
 let trips = [];            // まとめ { id, title, start, end, cover: 表紙に選んだ写真の id, updatedAt }。日記とは日付だけでつながる
 let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
 let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
@@ -489,16 +489,20 @@ function hideToast() {
   if ($("toast").matches(":popover-open")) $("toast").hidePopover();
 }
 
-function toast(message, action, onAction) {
+/** also は、もう1つのボタン [文字, 押したとき]。左に置く */
+function toast(message, action, onAction, also) {
+  $("toast").querySelector(".also")?.remove();
+  $("toast").classList.toggle("two", !!also);
   const button = $("toast").querySelector("button");
   $("toast").querySelector("span").textContent = message;
   button.hidden = !action;
   button.textContent = action ?? "";
   button.onclick = () => { hideToast(); onAction?.(); };
+  if (also) $("toast").querySelector("span").after(Object.assign(el("button", "also", also[0]), { type: "button", onclick: () => { hideToast(); also[1](); } }));
   toastShown = true;
   hostToast();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, action ? 7000 : 3500);
+  toastTimer = setTimeout(hideToast, also ? 10000 : action ? 7000 : 3500);
 }
 
 for (const d of document.querySelectorAll("dialog")) {
@@ -1024,8 +1028,8 @@ async function movePhoto(photoId, fromId, toId, inside) {
   const photo = from?.photos.find((p) => p.id === photoId);
   if (!photo || !to) return toast("この写真か日記は、もうありません。");
   if (from === to && !!photo.inside === inside) return toast("この写真は、もうこの枠の中にあります。");
-  const { id, w, h } = photo;
-  const moved = { id, w, h, ...(inside && { inside }), ...(photo.face && from.date === to.date && { face: true }) };
+  const { id, w, h, taken } = photo;
+  const moved = { id, w, h, ...(taken && { taken }), ...(inside && { inside }), ...(photo.face && from.date === to.date && { face: true }) };
   const next = from === to
     ? [{ ...to, photos: to.photos.map((p) => (p === photo ? moved : p)) }]
     : [{ ...to, photos: [...to.photos.filter((p) => p.id !== id), moved] }, { ...from, photos: from.photos.filter((p) => p !== photo) }];
@@ -1036,6 +1040,7 @@ async function movePhoto(photoId, fromId, toId, inside) {
   entries = merge(entries.filter((e) => !gone.some((x) => x.id === e.id)), kept);
   refresh();
   showMoved(toId);
+  const shot = inside && from !== to && shotTime(photo, from, to);
   toast(inside ? "枠の中に入れました" : "枠の外に出しました", "元に戻す", async () => {
     const now = (e) => entries.find((x) => x.id === e.id);
     if (kept.some((e) => now(e)?.updatedAt !== e.updatedAt)) return toast("そのあとに書き直されたので、元に戻せませんでした。");
@@ -1043,7 +1048,39 @@ async function movePhoto(photoId, fromId, toId, inside) {
     if (!(await attempt(() => db.putAll({ entries: back })))) return;
     entries = merge(entries, back);
     refresh();
-  });
+  }, shot && [`${shot.known ? "撮影時刻" : "写真の時刻"}（${shot.date === to.date ? "" : `${shortDay(shot.date)} `}${shot.time}）にする`, () => moveTime(toId, shot)]);
+}
+const shortDay = (key) => key.slice(5).split("-").map(Number).join("/");
+/**
+ * 写真を入れた日記 to を直すなら、いつにするか。直すまでもなければ undefined。
+ * 撮った日時を覚えていない前の写真は、写真だけの日記から移したときに限り、その日記の時刻を使う
+ */
+function shotTime(photo, from, to) {
+  const [date, time] = photo.taken?.split(" ") ?? [];
+  const shot = date ? { date, time, known: true } : !from.text && { date: from.date, time: from.time };
+  if (!shot || to.timeSet || leadingTime(to.text)) return; // 自分で決めた時刻は、直すように勧めない
+  if (minutesOf(shot) > minutesOf({ date: todayKey(), time: nowTime() }) + 1) return; // カメラの時計が進んでいる
+  if (Math.abs(minutesOf(shot) - minutesOf(to)) > NEAR) return shot;
+}
+/** 日記を、写真を撮った日と時刻に移す */
+async function moveTime(id, { date, time }) {
+  const before = entries.find((e) => e.id === id);
+  if (!before) return toast("この日記は、もうありません。");
+  const put = async (e) => {
+    if (!(await attempt(() => db.put("entries", e)))) return false;
+    entries = merge(entries, [e]);
+    refresh();
+    showMoved(id);
+    return true;
+  };
+  const after = { ...before, date, time, updatedAt: stamp(before) };
+  if (!(await put(after))) return;
+  const away = date !== before.date && !document.querySelector("dialog[open]");
+  toast(date === before.date ? `${time}の日記にしました` : `${dayText(date)} ${time}に移しました`, "元に戻す", async () => {
+    const now = entries.find((e) => e.id === id);
+    if (now?.updatedAt !== after.updatedAt) return toast("そのあとに書き直されたので、元に戻せませんでした。");
+    await put({ ...before, updatedAt: stamp(now) + 1 });
+  }, away && ["見る", () => { goToDay(date); showMoved(id); }]);
 }
 function showMoved(id) {
   const row = (frontPage() ?? $("timeline")).querySelector(`.entry[data-id="${CSS.escape(id)}"]`);
@@ -2965,7 +3002,7 @@ async function importBackup(file) {
     if (data.app !== "nikki" || !data.entries.every(isEntry) || !data.trips.every(isTrip) || !data.spots.every(isSpot)) throw new Error("not a nikki backup");
     look = data.look;
     newEntries = newerThan(entries, data.entries)
-      .map(({ id, date, time, timeSet, text, photos, star, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face }) => ({ id, w, h, ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), createdAt, updatedAt }, cleanFixes(fixes)));
+      .map(({ id, date, time, timeSet, text, photos, star, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), createdAt, updatedAt }, cleanFixes(fixes)));
     newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)
