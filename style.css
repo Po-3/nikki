@@ -822,3 +822,47 @@ mark { padding: 1px 0; }
 .foot .text { min-height: 50px; }
 .foot .primary { flex: 1; font-variant-numeric: tabular-nums; }
 #sorter:has(textarea:focus) .foot { position: static; } /* 打っている間は、書いている所に重ねない */
+
+/* ---------- もとの画面へ戻る ---------- */
+#way-back { order: -1; flex: 0 0 100%; display: flex; align-items: center; margin: -4px 0 0; }
+#way-back[hidden] { display: none; }
+#way-back > button:first-child { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; text-align: left; font-size: 15px; font-weight: 600; color: var(--gold-ink); }
+#way-back svg { flex: none; width: 20px; height: 20px; }
+#way-back > button:first-child svg { margin: 0 4px 0 -2px; stroke-width: 2.2; }
+#way-back b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: inherit; }
+#way-back span { flex: none; }
+#composer #way-back .icon { margin: 0 -4px 0 0; }
+.result.been { background: var(--soft); border-radius: 12px; }
+.result { scroll-margin: 60px 0; }
+.wall button { scroll-margin: 170px 0 24px; }
+::highlight(sought) { background-color: var(--sun); color: var(--sun-ink); }
+
+/* ---------- 指の操作 ---------- */
+#turn-sign { position: absolute; z-index: 4; padding: 10px 14px; border-radius: 20px; background: var(--card); color: var(--sub); box-shadow: 0 2px 10px rgb(40 35 28 / .2); font-size: 15px; font-weight: 600; translate: 0 -50%; pointer-events: none; }
+#turn-sign.before { left: 10px; }
+#turn-sign.before::before { content: "‹ "; }
+#turn-sign.after { right: 10px; }
+#turn-sign.after::after { content: " ›"; }
+#turn-sign.ready { background: var(--sun); color: var(--sun-ink); }
+/* 下へ払って閉じられることが分かる、つまみ */
+:is(.tall:not(#sorter), #month) > .sheet-head::before { content: ""; position: absolute; top: 5px; left: calc(50% - 18px); width: 36px; height: 4px; border-radius: 2px; background: currentColor; opacity: .22; }
+#month > .sheet-head { position: relative; }
+#month > .sheet-head::before { top: -8px; }
+:is(.tall, #month).settling { transition: transform .2s ease-out; }
+#month-years { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding-top: 8px; }
+#month-years button { min-height: 40px; border-radius: 10px; color: var(--sub); font-size: 14px; font-variant-numeric: tabular-nums; }
+#month-years [aria-pressed=true] { background: var(--ink); color: var(--card); font-weight: 600; }
+
+/* ---------- 県名から探す ---------- */
+#results h3.group { display: flex; align-items: baseline; gap: 10px; padding: 14px 4px 8px; font-size: 16px; font-weight: 600; }
+#results h3.group small { font-size: 13px; font-weight: 400; color: var(--sub); }
+#results .result ~ h3.group { margin-top: 12px; border-top: 6px solid var(--gray); margin-inline: -14px; padding-inline: 18px; }
+.tag.exact { background: var(--ink); color: var(--card); }
+.tag.maybe { background: none; color: var(--gold-ink); border: 1px dashed currentColor; }
+.result.guess p { font-weight: 600; }
+.result .why { margin: 2px 0 0; }
+.result.guess + .text.wide { margin: 8px 0; }
+#spot-pref { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 4px 4px 10px; font-size: 14px; color: var(--sub); }
+#spot-pref select { min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--fill); color: var(--ink); font: inherit; font-size: 16px; }
+#spot-pref small { flex-basis: 100%; font-size: 13px; }
+#spot-pref small:empty { display: none; }

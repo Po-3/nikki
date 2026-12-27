@@ -54,8 +54,10 @@
   <div id="update" role="status" hidden><span></span><button id="update-now" type="button">更新する</button></div>
 
   <main id="timeline" tabindex="-1"></main>
+  <p id="turn-sign" aria-hidden="true" hidden></p>
 
   <form id="composer">
+    <div id="way-back" hidden><button type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><b></b><span></span></button><button class="icon" type="button" aria-label="戻る案内を消す"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="draft-rescue" class="rescue" role="status" hidden><span></span><button type="button">元に戻す</button><button class="icon" type="button" aria-label="戻さずに閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="draft-spots" class="suggest" hidden></div>
     <div id="draft-photos" class="tray" hidden></div>
@@ -81,6 +83,7 @@
     <h2 id="month-title" aria-live="polite"></h2>
     <button id="next-year" class="icon" type="button" aria-label="次の年"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
+  <div id="month-years" role="group" aria-label="年を選ぶ"></div>
   <div id="month-grid"></div>
   <button id="month-today" class="text wide" type="button">今日へ</button>
 </dialog>
@@ -373,6 +376,7 @@
     <button id="spot-edit" class="head-text" type="button">編集</button>
   </div>
   <dl id="spot-facts"></dl>
+  <label id="spot-pref">都道府県<select aria-describedby="spot-pref-why"></select><small id="spot-pref-why"></small></label>
   <p id="spot-auto" hidden>日記から自動で見つけました<button id="spot-not" type="button">場所ではない</button></p>
   <div id="spot-days" class="days"></div>
   <button id="spot-count-edit" class="plain" type="button" aria-pressed="false">訪れた回数を直す</button>

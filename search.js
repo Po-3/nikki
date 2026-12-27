@@ -6,6 +6,18 @@ export const normalize = (s) => s.normalize("NFKC").toLowerCase()
 export const toWords = (query) => normalize(query).split(/\s+/).filter(Boolean);
 export const matches = (text, words) => { const t = normalize(text); return words.every((w) => t.includes(w)); };
 
+/** 「2025年」「12月25日」「2025年12月」「2025/12/25」「12/25」のような語なら、その日かどうかを答える関数を返す。日付でなければ null */
+export function dateWord(w) {
+  const m = /^(\d{4})年$/.exec(w) ?? /^(?:(\d{4})年)?(\d{1,2})月(?:(\d{1,2})日)?$/.exec(w) ?? /^(\d{4})[/-](\d{1,2})(?:[/-](\d{1,2}))?$/.exec(w) ?? /^()(\d{1,2})\/(\d{1,2})$/.exec(w);
+  if (!m) return null;
+  const [y, mo, d] = [m[1], m[2], m[3]].map((x) => (x ? Number(x) : null));
+  if ((mo !== null && (mo < 1 || mo > 12)) || (d !== null && (d < 1 || d > 31))) return null;
+  return (key) => {
+    const [ky, km, kd] = key.split("-").map(Number);
+    return (y === null || y === ky) && (mo === null || mo === km) && (d === null || d === kd);
+  };
+}
+
 /** 正規化した文字列と、その各文字がもとの文字列のどこかの対応表 */
 export function flatten(text) {
   let flat = "";

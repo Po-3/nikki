@@ -35,7 +35,7 @@ export function photoZoom(track) {
 
   track.addEventListener("touchstart", (e) => {
     if (e.touches.length === 2 && !img) {
-      img = track.children[Math.round(track.scrollLeft / track.clientWidth)] ?? null;
+      img = track.querySelector(`[data-at="${Math.round(track.scrollLeft / track.clientWidth)}"]`);
       if (img) track.classList.add("zoomed");
     }
     if (!img) return;
@@ -73,8 +73,23 @@ const FAR = 110;    // ここまで下げて離したら閉じる（px）
 const FAST = 0.35;  // すばやく払ったときは、短くても閉じる（px/ミリ秒）
 const SETTLE = 200; // 閉じる・戻る動きの長さ（ミリ秒）
 
-/** 下へ払って閉じる。写真は指についてきて、後ろの画面が透けて見える。拡大しているときは働かない */
-export function pullToClose(viewer, track) {
+/** 触った所から画面までの間に、上へ動かしてある一覧があるか（あれば、下への動きは一覧を戻す動き） */
+function scrolledUp(target, sheet) {
+  for (let box = target; box; box = box.parentElement) {
+    if (box.scrollTop > 0) return true;
+    if (box === sheet) return false;
+  }
+  return false;
+}
+/** 触った所に、横へ動かせる列（写真の帯・絞り込みなど）があるか */
+function inSideways(target, end) {
+  for (let box = target; box && box !== end; box = box.parentElement) if (box.scrollWidth > box.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(box).overflowX)) return true;
+  return false;
+}
+
+/** 下へ払って閉じる。写真は指についてきて、後ろの画面が透けて見える。拡大しているときは働かない。
+    sheet なら、下から出てくる画面。一覧がいちばん上にあるときだけ働き、縮まずに下がる */
+export function pullToClose(viewer, track, sheet = false) {
   let from = null;     // 触り始めた所
   let pulling = false; // 下へ引いている途中か
   let trail = [];      // 直前の動き（離したときの速さを測る）
@@ -82,7 +97,7 @@ export function pullToClose(viewer, track) {
 
   const draw = (x, y) => {
     const pull = y > 0 ? Math.min(1, y / track.clientHeight) : 0; // 閉じたあとは高さが 0 なので、割らない
-    track.style.transform = y || x ? `translate(${x}px, ${y}px) scale(${1 - pull * 0.35})` : "";
+    track.style.transform = !(y || x) ? "" : sheet ? `translateY(${y}px)` : `translate(${x}px, ${y}px) scale(${1 - pull * 0.35})`;
     viewer.style.setProperty("--pull", pull);
   };
   const clear = () => {
@@ -103,6 +118,7 @@ export function pullToClose(viewer, track) {
   viewer.addEventListener("touchstart", (e) => {
     if (viewer.classList.contains("settling")) return;
     if (e.touches.length > 1 || track.classList.contains("zoomed")) return clear(); // 2本指は拡大
+    if (sheet && (scrolledUp(e.target, viewer) || e.target.closest("textarea, input[type=range]"))) { from = null; return; }
     from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     trail = [];
   }, { passive: true });
@@ -110,6 +126,7 @@ export function pullToClose(viewer, track) {
     if (!from || e.touches.length > 1) return;
     const x = e.touches[0].clientX - from.x, y = e.touches[0].clientY - from.y;
     if (!pulling) {
+      if (sheet && y > Math.abs(x) && e.cancelable) e.preventDefault(); // iPhone は、はじめの動きで止めないと一覧のほうが動く
       if (Math.hypot(x, y) < TURN) return;
       if (y < Math.abs(x) * 1.2) { from = null; return; } // 横へめくる、または上への動き
       pulling = true;
@@ -186,4 +203,71 @@ export function pinchSteps(box, list, { usable, next }) {
     sum = 0;
     rest = e.timeStamp + 400;
   }, { passive: false });
+}
+
+const EDGE = 24; // 画面の端から始まる動きは、端末の「戻る」に任せる（px）
+
+/**
+ * 日記の欄を横に払って、前後の日へめくる。欄は指についてくる。
+ * usable() が false の間は働かない。name(向き) は行き先の名前（無ければ ""）、go(向き) でそこへ移る。向きは -1 が前、1 が次
+ */
+export function sideTurn(box, sign, { usable, name, go }) {
+  let from = null, turning = false, trail = [], timer = 0;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const enough = (x) => Math.abs(x) > box.clientWidth * 0.24;
+  const draw = (x) => {
+    const way = x > 0 ? -1 : 1, to = x ? name(way) : "";
+    box.style.transform = x ? `translateX(${to ? x : x * 0.2}px)` : "";
+    sign.hidden = !to;
+    if (!to) return;
+    const r = box.parentElement.getBoundingClientRect(), t = box.getBoundingClientRect();
+    sign.textContent = to;
+    sign.className = (way < 0 ? "before" : "after") + (enough(x) ? " ready" : "");
+    sign.style.top = `${(t.top + t.bottom) / 2 - r.top}px`;
+    sign.style.opacity = Math.min(1, Math.abs(x) / 60);
+  };
+  const slide = (x, then) => {
+    box.style.transition = calm.matches ? "none" : "transform .16s ease-out";
+    box.style.transform = x ? `translateX(${x}px)` : "";
+    timer = setTimeout(() => { box.style.transition = ""; timer = 0; then?.(); }, calm.matches ? 0 : 170);
+  };
+  const stop = () => { from = null; turning = false; sign.hidden = true; };
+
+  box.addEventListener("touchstart", (e) => {
+    stop();
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (timer || e.touches.length > 1 || !usable() || x < EDGE || x > innerWidth - EDGE || inSideways(e.target, box)) { if (!timer) box.style.transform = ""; return; }
+    from = { x, y };
+    trail = [];
+  }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (!from) return;
+    if (e.touches.length > 1) { stop(); slide(0); return; }
+    const x = e.touches[0].clientX - from.x, y = e.touches[0].clientY - from.y;
+    if (!turning) {
+      if (Math.abs(x) > Math.abs(y) * 1.3 && e.cancelable) e.preventDefault();
+      if (Math.hypot(x, y) < TURN) return;
+      if (Math.abs(x) < Math.abs(y) * 1.3 || String(getSelection())) { from = null; return; } // 縦に読んでいる・文字を選んでいる
+      turning = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    trail = [...trail.filter((p) => e.timeStamp - p.t < 100), { t: e.timeStamp, x }];
+    draw(x);
+  }, { passive: false });
+  box.addEventListener("touchend", (e) => {
+    if (!turning) { from = null; return; }
+    const x = e.changedTouches[0].clientX - from.x, way = x > 0 ? -1 : 1, first = trail[0];
+    const speed = first && e.timeStamp > first.t ? (x - first.x) / (e.timeStamp - first.t) : 0;
+    stop();
+    // 払ってから戻したときは、やめたとみなす
+    if (!name(way) || speed * way > 0.1 || !(enough(x) || (Math.abs(speed) > FAST && Math.abs(x) > 30))) return slide(0);
+    slide(-way * box.clientWidth, () => {
+      go(way);
+      if (calm.matches) return void (box.style.transform = "");
+      box.style.transform = `translateX(${way * 60}px)`;
+      box.getBoundingClientRect();
+      slide(0);
+    });
+  });
+  box.addEventListener("touchcancel", () => { if (turning) { stop(); slide(0); } from = null; });
 }
