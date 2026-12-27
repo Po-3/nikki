@@ -7,6 +7,7 @@ import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./sto
 import { guard } from "./rescue.js";
 import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
+import { photoZoom } from "./zoom.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
 
@@ -452,6 +453,7 @@ async function addPhotosTo(tray, files) {
 
 let viewerUrls = [];
 let viewerWatch = null;
+const resetZoom = photoZoom($("viewer-track"));
 async function openViewer(photos, index) {
   const track = $("viewer-track");
   const images = photos.map((_, i) => { const img = el("img"); img.alt = `写真${i + 1}`; return img; });
@@ -498,6 +500,7 @@ async function openViewer(photos, index) {
   }
 }
 $("viewer").addEventListener("close", () => {
+  resetZoom();
   viewerUrls.forEach((u) => URL.revokeObjectURL(u));
   viewerUrls = [];
   viewerWatch?.disconnect();
@@ -938,14 +941,6 @@ function renderTrip() {
   const span = total > 1 ? `${total}日間すべて` : "この日";
   const shown = words.length ? inside.filter((e) => matches(e.text, words)) : inside;
   $("trip-found").textContent = !words.length ? "" : shown.length ? `${span}から${shown.length}件見つかりました。\n文章を押すと、前後の日記も見られます。` : `${span}に、当てはまる日記はありません。`;
-  // 立ち寄ったスポットを、訪れた順に
-  const visited = new Set(inside.flatMap((e) => spotsIn(e).map((x) => x.spot).filter((s) => !s.excluded.includes(e.id))));
-  $("trip-spots").hidden = words.length > 0;
-  $("trip-spots").replaceChildren(...[...visited].map((s) => {
-    const b = button("", "", () => openSpot(s.id));
-    b.textContent = s.name;
-    return b;
-  }));
   const byDay = Map.groupBy(shown, (e) => tripDayOf(trip, e));
   // 2週間までなら、まだ書いていない日も出す（抜けている日に気づけるように）
   const days = total > 14 ? [...byDay.keys()] : Array.from({ length: total }, (_, i) => addDays(trip.start, i)).filter((d) => byDay.has(d) || d <= todayKey());
@@ -1787,6 +1782,10 @@ function fitViewport() {
   root.style.setProperty("--kb", `${kb}px`);
   root.classList.toggle("kb", innerHeight - vv.height > 80);
 }
+// 2本指で触れたあと指を離しても、「押した」ことにしない（日記を直す画面などが誤って開くため）
+let twoFingers = false;
+document.addEventListener("touchstart", (e) => { twoFingers = e.touches.length > 1; }, { passive: true });
+document.addEventListener("touchend", (e) => { if (twoFingers && e.cancelable) e.preventDefault(); }, { passive: false });
 window.visualViewport?.addEventListener("resize", fitViewport);
 window.visualViewport?.addEventListener("scroll", fitViewport);
 

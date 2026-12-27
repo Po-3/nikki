@@ -16,6 +16,9 @@
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; background: #fff; }
+/* 2本指で少し拡大されたままになると、画面ごと動いて上が隠れる。写真の拡大は zoom.js が写真だけに行う。
+   Safariは、中でスクロールする要素に入ると外側の指定を引き継がないので、中の要素すべてに付ける */
+:where(#app, #app *, dialog, dialog *) { touch-action: pan-x pan-y; }
 button, input, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid #a8752a; outline-offset: 2px; }
@@ -196,9 +199,7 @@ dialog.tall { padding-bottom: 0; }
 
 /* スポット */
 .link { display: inline; font: inherit; text-align: left; color: #2f6b57; text-decoration: underline; text-decoration-color: #9cc3b4; text-decoration-thickness: 2px; text-underline-offset: 4px; padding: 4px 0; margin: -4px 0; white-space: pre-wrap; }
-.spot-chips { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; }
-.spot-chips:empty { display: none; }
-.spot-chips button, .suggest button { min-height: 40px; padding: 6px 14px; border-radius: 20px; background: #e6efeb; color: #28594a; font-size: 14px; text-align: left; }
+.suggest button { min-height: 40px; padding: 6px 14px; border-radius: 20px; background: #e6efeb; color: #28594a; font-size: 14px; text-align: left; }
 .suggest { flex: 0 0 100%; min-width: 0; display: flex; gap: 8px; overflow-x: auto; padding: 0 0 2px 8px; }
 #edit-form .suggest { padding: 0; }
 .suggest button { flex: none; white-space: nowrap; }
@@ -292,8 +293,9 @@ mark { background: var(--sun); color: var(--sun-ink); border-radius: 3px; }
 
 /* 写真を大きく見る */
 #viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border-radius: 0; background: #16140f; overflow: hidden; }
-#viewer-track { height: 100%; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; outline: none; }
-#viewer-track img { flex: 0 0 100%; width: 100%; height: 100%; object-fit: contain; scroll-snap-align: center; scroll-snap-stop: always; }
+#viewer-track { height: 100%; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; outline: none; }
+#viewer-track.zoomed { overflow: hidden; scroll-snap-type: none; }
+#viewer-track img { transform-origin: 0 0; flex: 0 0 100%; width: 100%; height: 100%; object-fit: contain; scroll-snap-align: center; scroll-snap-stop: always; }
 #viewer-note { position: absolute; inset: auto 0 calc(20px + env(safe-area-inset-bottom)); margin: 0 auto; width: max-content; max-width: calc(100% - 32px); padding: 8px 16px; border-radius: 18px; background: rgb(0 0 0 / .6); color: #fff; font-size: 14px; line-height: 1.5; }
 #viewer-note:empty { display: none; }
 #viewer .icon { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 8px; color: #fff; background: rgb(0 0 0 / .45); border-radius: 50%; width: 48px; height: 48px; }
