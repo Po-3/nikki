@@ -8,6 +8,7 @@ import { guard, keepKeyboard } from "./rescue.js";
 import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { photoZoom } from "./zoom.js";
+import { onHold } from "./hold.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
 
@@ -18,7 +19,7 @@ const DRAFT_WHEN_KEY = "nikki-draft-when";
 const DRAFT_LOST_KEY = "nikki-draft-lost";
 const EDIT_KEY = "nikki-edit";
 
-let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h }], fixes: [{ from, to, kept }], createdAt, updatedAt }
+let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h, inside }], fixes: [{ from, to, kept }], createdAt, updatedAt }
 let trips = [];            // まとめ { id, title, start, end, updatedAt }。日記とは日付だけでつながる
 let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
 let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
@@ -153,6 +154,21 @@ function button(className, label, onClick) {
   return b;
 }
 
+function photoGrid(entry, photos) {
+  const n = photos.length;
+  const grid = el("div", "photos" + (n === 1 ? " one" : ""));
+  grid.style.setProperty("--cols", n === 1 ? 1 : n % 3 && n < 5 ? 2 : 3);
+  grid.append(...photos.map((p) => {
+    const i = entry.photos.indexOf(p);
+    const b = button("", `写真${i + 1}を大きく見る`, (e) => { e.stopPropagation(); openViewer(entry.photos, i); });
+    const img = thumbImage(p);
+    img.draggable = false; // 長押しで、画像をつまむ動きにならないように
+    b.append(img);
+    return b;
+  }));
+  return grid;
+}
+
 function entryRow(entry) {
   const row = el("div", "entry");
   row.dataset.id = entry.id;
@@ -175,19 +191,14 @@ function entryRow(entry) {
     }
     words.append(entry.text.slice(at));
     if (late) words.append(sent);
+    // 埋め込んだ写真は、文と同じ枠の中に入れる
+    const inside = entry.photos.filter((p) => p.inside);
+    if (inside.length) words.append(photoGrid(entry, inside));
     body.append(words);
   }
-  if (entry.photos.length) {
-    row.classList.add("with-photos");
-    const grid = el("div", "photos" + (entry.photos.length === 1 ? " one" : ""));
-    grid.style.setProperty("--cols", entry.photos.length === 1 ? 1 : entry.photos.length % 3 && entry.photos.length < 5 ? 2 : 3);
-    grid.append(...entry.photos.map((p, i) => {
-      const b = button("", `写真${i + 1}を大きく見る`, () => openViewer(entry.photos, i));
-      b.append(thumbImage(p));
-      return b;
-    }));
-    body.append(grid);
-  }
+  if (entry.photos.length) row.classList.add("with-photos");
+  const outside = entry.photos.filter((p) => !p.inside || !entry.text);
+  if (outside.length) body.append(photoGrid(entry, outside));
   if (late && !entry.text) body.append(sent);
   row.append(time, body);
   markUnsent(row);
@@ -304,6 +315,9 @@ function renderTimeline(addedId) {
   const block = dayBlock(layout, selected, shown.map((e) => {
     const row = entryRow(e);
     row.classList.toggle("new", e.id === addedId);
+    // カレンダーの下では文を2行で切るので、枠の中の写真は下に出す
+    const inside = monthView && row.querySelector(".words .photos");
+    if (inside) row.querySelector(".words").after(inside);
     return row;
   }));
   block.classList.toggle("preview", monthView);
@@ -685,6 +699,94 @@ $("composer").addEventListener("submit", async (e) => {
   navigator.storage?.persist?.().catch(() => {});
 });
 
+/* ---------- 写真を日記の枠の中に入れる ---------- */
+
+// 写真を長押し → 「メッセージに埋め込む」 → 入れたい日記を押す
+let held = null;    // メニューを出している写真 { photo, entry }（どちらも id）
+let picking = null; // 入れる先を選んでいるとき { photo, entry, host }。host は選べる画面
+const frontPage = () => [...document.querySelectorAll("dialog[open]")].at(-1);
+
+onHold(".entry .photos button", (b) => {
+  const entry = entries.find((x) => x.id === b.closest(".entry").dataset.id);
+  const photo = entry?.photos.find((p) => p.id === b.querySelector("img").dataset.photo);
+  if (!photo || picking) return;
+  held = { photo: photo.id, entry: entry.id };
+  $("photo-menu-image").replaceChildren(thumbImage(photo));
+  $("photo-release").hidden = !photo.inside || !entry.text;
+  $("photo-menu").showModal();
+});
+$("photo-menu").addEventListener("click", (e) => {
+  if (e.target === $("photo-menu") && e.clientY < e.target.getBoundingClientRect().top) e.target.close();
+});
+$("photo-embed").addEventListener("click", () => { $("photo-menu").close(); startPicking(held); });
+$("photo-release").addEventListener("click", () => { $("photo-menu").close(); movePhoto(held.photo, held.entry, held.entry, false); });
+
+function startPicking(from) {
+  const photo = entries.find((x) => x.id === from.entry)?.photos.find((p) => p.id === from.photo);
+  if (!photo) return;
+  document.activeElement?.blur(); // キーボードが出ていると、選べる所が狭くなる
+  hideToast();
+  picking = { ...from, host: frontPage() ?? $("app") };
+  picking.host.classList.add("picking");
+  $("pick").querySelector("span").replaceChildren(thumbImage(photo));
+  (frontPage() ?? document.body).append($("pick"));
+  $("pick").showPopover();
+}
+function stopPicking() {
+  picking?.host.classList.remove("picking");
+  picking = null;
+  if ($("pick").matches(":popover-open")) $("pick").hidePopover();
+}
+$("pick").querySelector("button").addEventListener("click", stopPicking);
+document.addEventListener("keydown", (e) => { if (picking && e.key === "Escape") { e.preventDefault(); stopPicking(); } });
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("close", () => { if (picking?.host === d) stopPicking(); });
+
+// 選んでいる間は、日記のどこを押しても「ここに入れる」にする
+document.addEventListener("click", (e) => {
+  const row = picking?.host.contains(e.target) && e.target.closest(".entry");
+  if (!row) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const to = entries.find((x) => x.id === row.dataset.id);
+  if (!to?.text) return; // 写真だけの日記には、入れる枠がない
+  const { photo, entry } = picking;
+  stopPicking();
+  movePhoto(photo, entry, to.id, true);
+}, true);
+
+/** 写真を to の日記へ移す。inside なら文と同じ枠の中、そうでなければ枠の下に出す */
+async function movePhoto(photoId, fromId, toId, inside) {
+  const [from, to] = [fromId, toId].map((id) => entries.find((x) => x.id === id));
+  const photo = from?.photos.find((p) => p.id === photoId);
+  if (!photo || !to) return toast("この写真か日記は、もうありません。");
+  if (from === to && !!photo.inside === inside) return toast("この写真は、もうこの枠の中にあります。");
+  const { id, w, h } = photo;
+  const moved = { id, w, h, ...(inside && { inside }) };
+  const next = from === to
+    ? [{ ...to, photos: to.photos.map((p) => (p === photo ? moved : p)) }]
+    : [{ ...to, photos: [...to.photos.filter((p) => p.id !== id), moved] }, { ...from, photos: from.photos.filter((p) => p !== photo) }];
+  // 写真だけの日記から移すと、空になる。空の日記は残さない
+  const gone = next.filter((e) => !e.text && !e.photos.length);
+  const kept = next.filter((e) => !gone.includes(e)).map((e) => ({ ...e, updatedAt: stamp(e) }));
+  if (!(await attempt(() => db.putAll({ entries: kept }, gone)))) return;
+  entries = merge(entries.filter((e) => !gone.some((x) => x.id === e.id)), kept);
+  refresh();
+  showMoved(toId);
+  toast(inside ? "枠の中に入れました" : "枠の外に出しました", "元に戻す", async () => {
+    const now = (e) => entries.find((x) => x.id === e.id);
+    if (kept.some((e) => now(e)?.updatedAt !== e.updatedAt)) return toast("そのあとに書き直されたので、元に戻せませんでした。");
+    const back = (from === to ? [to] : [to, from]).map((e) => ({ ...e, updatedAt: stamp(now(e) ?? e) + 1 }));
+    if (!(await attempt(() => db.putAll({ entries: back })))) return;
+    entries = merge(entries, back);
+    refresh();
+  });
+}
+function showMoved(id) {
+  const row = (frontPage() ?? $("timeline")).querySelector(`.entry[data-id="${CSS.escape(id)}"]`);
+  row?.classList.add("found");
+  row?.scrollIntoView({ block: "nearest" });
+}
+
 /* ---------- 直す・消す ---------- */
 
 const editPhotos = photoTray($("edit-photos"), () => keepEdit());
@@ -1006,7 +1108,7 @@ $("trip-find").addEventListener("click", () => { $("trip").scrollTop = 0; $("tri
 // 探しているときに文章を押したら、直す画面ではなく、前後の日記といっしょに見せる
 $("trip-days").addEventListener("click", (e) => {
   const id = e.target.closest(".entry")?.dataset.id;
-  if (!id || !toWords($("trip-query").value).length || !e.target.closest(".words") || e.target.closest(".link")) return;
+  if (!id || !toWords($("trip-query").value).length || !e.target.closest(".words") || e.target.closest(".link, .photos")) return;
   e.stopPropagation();
   $("trip-query").value = "";
   renderTrip();
@@ -1688,7 +1790,7 @@ async function importBackup(file) {
     if (data.app !== "nikki" || !data.entries.every(isEntry) || !data.trips.every(isTrip) || !data.spots.every(isSpot)) throw new Error("not a nikki backup");
     look = data.look;
     newEntries = newerThan(entries, data.entries)
-      .map(({ id, date, time, timeSet, text, photos, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h }) => ({ id, w, h })), createdAt, updatedAt }, cleanFixes(fixes)));
+      .map(({ id, date, time, timeSet, text, photos, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside }) => ({ id, w, h, ...(inside === true && { inside }) })), createdAt, updatedAt }, cleanFixes(fixes)));
     newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)

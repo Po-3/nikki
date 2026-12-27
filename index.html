@@ -358,6 +358,17 @@
   <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </dialog>
 
+<dialog id="photo-menu" aria-label="写真の操作">
+  <div id="photo-menu-image" tabindex="-1" autofocus></div>
+  <div class="menu">
+    <button id="photo-embed" class="menu-row" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 8h10"/><rect x="7" y="11.5" width="10" height="5" rx="1"/></svg><span>メッセージに埋め込む<small>選んだ日記の枠の中に、この写真を入れます</small></span></button>
+    <button id="photo-release" class="menu-row" type="button" hidden><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="7" rx="2.5"/><path d="M7 7h8"/><rect x="3" y="14" width="11" height="6.5" rx="1.5"/></svg><span>枠の外に出す<small>文の下に、今までどおり並べます</small></span></button>
+  </div>
+  <div class="row"><span class="spacer"></span><button class="text" type="button" data-close>やめる</button></div>
+</dialog>
+
+<div id="pick" role="status" popover="manual"><span></span><p>入れたい日記を押してください</p><button type="button">やめる</button></div>
+
 <input id="photo-file" type="file" accept="image/*" multiple hidden>
 
 <div id="toast" role="status" popover="manual"><span></span><button type="button" hidden></button></div>

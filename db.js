@@ -54,8 +54,8 @@ export const getKeys = (store) => run(store, "readonly", (tx) => tx.objectStore(
 export const get = (store, id) => run(store, "readonly", (tx) => tx.objectStore(store).get(id));
 export const count = (store) => run(store, "readonly", (tx) => tx.objectStore(store).count());
 
-/** まとめて保存する。{ entries: [...], spots: [...] } のように渡す。どれかで失敗したら全部なかったことになる */
-export async function putAll(groups) {
+/** まとめて保存する。{ entries: [...], spots: [...] } のように渡す。gone の日記は同時に消す。どれかで失敗したら全部なかったことになる */
+export async function putAll(groups, gone = []) {
   const tracked = isTracking();
   await run([...Object.keys(groups), "outbox"], "readwrite", (tx) => {
     for (const [store, items] of Object.entries(groups)) {
@@ -63,6 +63,10 @@ export async function putAll(groups) {
         tx.objectStore(store).put(x);
         if (tracked && ITEM_STORES.includes(store)) note(tx, store, x.id, x.updatedAt, false);
       }
+    }
+    for (const x of gone) {
+      tx.objectStore("entries").delete(x.id);
+      if (tracked) note(tx, "entries", x.id, Math.max(Date.now(), x.updatedAt + 1), true);
     }
   });
   if (tracked) changed();
