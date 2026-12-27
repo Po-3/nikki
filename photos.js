@@ -1,5 +1,6 @@
 // 写真。本体と一覧用の小さいものを端末の中に保存し、日記のほうには { id, w, h } だけを持たせる
 import * as db from "./db.js";
+import { fromKey, isDateKey, isTime } from "./dates.js";
 
 // スマホの画面いっぱいに出してきれいに見える大きさ。撮った写真の原本は、写真アプリのほうに残る
 const FULL = 1600;
@@ -139,4 +140,50 @@ export function forgetSeen(ids) {
   const seen = readSeen();
   for (const id of ids) delete seen[id];
   writeSeen(seen);
+}
+
+/* ---------- 撮った日時 ---------- */
+
+/** 写真に書き込まれている撮影日時（Exif）を { date, time } で返す。無ければ null。読むのは先頭だけで、場所などは見ない */
+export async function takenAt(file) {
+  try {
+    const view = new DataView(await file.slice(0, 262144).arrayBuffer());
+    if (view.getUint16(0) !== 0xFFD8) return null;
+    for (let at = 2; at + 10 < view.byteLength;) {
+      const mark = view.getUint16(at), size = view.getUint16(at + 2);
+      if (mark === 0xFFE1 && view.getUint32(at + 4) === 0x45786966) return readTaken(view, at + 10);
+      if ((mark & 0xFF00) !== 0xFF00 || mark === 0xFFDA) return null;
+      at += 2 + size;
+    }
+  } catch { /* 途中で切れているなど。撮影日時なしとして扱う */ }
+  return null;
+}
+function readTaken(view, base) {
+  const little = view.getUint16(base) === 0x4949;
+  const u16 = (at) => view.getUint16(base + at, little), u32 = (at) => view.getUint32(base + at, little);
+  const find = (dir, tag) => { for (let i = 0, n = u16(dir); i < n; i++) if (u16(dir + 2 + i * 12) === tag) return dir + 2 + i * 12; };
+  const main = u32(4), sub = find(main, 0x8769);
+  const hit = (sub !== undefined && find(u32(sub + 8), 0x9003)) || find(main, 0x0132); // 撮影日時。無ければ、写真の日時
+  if (hit === undefined) return null;
+  const text = Array.from({ length: 19 }, (_, i) => String.fromCharCode(view.getUint8(base + u32(hit + 8) + i))).join("");
+  const [, y, m, d, time] = text.match(/^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d)/) ?? [];
+  const date = `${y}-${m}-${d}`;
+  return y > "1990" && isDateKey(date) && isTime(time) ? { date, time } : null;
+}
+
+export const NEAR = 30; // 続けて撮ったとみなす間（分）
+export const minutesOf = ({ date, time }) => fromKey(date).setHours(...time.split(":")) / 60000;
+
+/** 写真を、撮った時刻の近いものどうしに分ける。[{ date, time, files }] を古い順に。撮影日時の無いもの・これから先のものは unknown へ */
+export async function groupByTaken(files, now) {
+  const shots = await Promise.all(files.map(async (file) => ({ file, taken: await takenAt(file) })));
+  const known = shots.filter((x) => x.taken && minutesOf(x.taken) <= minutesOf(now) + 1).sort((a, b) => minutesOf(a.taken) - minutesOf(b.taken));
+  const groups = [];
+  let last;
+  for (const { file, taken } of known) {
+    if (last?.date === taken.date && minutesOf(taken) - minutesOf(last) <= NEAR) groups.at(-1).files.push(file);
+    else groups.push({ ...taken, files: [file] });
+    last = taken;
+  }
+  return { groups, unknown: shots.filter((x) => !known.includes(x)).map((x) => x.file) };
 }

@@ -382,7 +382,8 @@ dialog > .to-top button { right: 0; bottom: calc(14px + env(safe-area-inset-bott
 #pick button { min-height: 44px; flex: none; color: var(--bar-act, var(--sun)); }
 #toast { position: fixed; inset: auto 0 calc(84px + var(--kb) + env(safe-area-inset-bottom)); margin: 0 auto; width: max-content; max-width: calc(100% - 28px); border: 0; border-radius: 12px; background: var(--bar); color: #fff; padding: 0 16px; font-size: 14px; line-height: 1.5; }
 #toast:popover-open { display: flex; align-items: center; gap: 14px; }
-#toast span { padding: 12px 0; }
+body > #toast { bottom: min(calc(var(--composer, 72px) + 12px + var(--kb)), calc(100% - 110px)); }
+#toast span { padding: 12px 0; white-space: pre-line; font-variant-numeric: tabular-nums; }
 #toast button { min-height: 44px; flex: none; color: var(--bar-act, var(--sun)); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
@@ -679,7 +680,7 @@ mark { padding: 1px 0; }
 #draft::placeholder { white-space: nowrap; }
 @media (max-width: 380px) { #composer:not(.writing) #draft { font-size: 16px; padding: 12px 40px 12px 15px; } #composer:not(.writing) #add-photo { margin-left: -46px; margin-right: 2px; } }
 /* キーボードが出て狭いときは、日付の並びを畳んで、書いたものを見えるようにする */
-@media (max-height: 640px) { #app:has(#composer:focus-within) :is(header .weekdays, #weeks, #view-toggle, .pager, .past-card:not(.big)) { display: none; } }
+@media (max-height: 640px) { #app:has(#composer:focus-within) :is(header .weekdays, #weeks, #view-toggle, .pager, .past-card:not(.big), .strip) { display: none; } }
 
 /* 書く欄の高さは app.js の fitDraft が、見えている高さに合わせて決める */
 #draft { max-height: none; }
@@ -687,13 +688,137 @@ mark { padding: 1px 0; }
 #timeline { min-height: 0; }
 #composer { flex: none; }
 /* キーボードが出ている間は、日付の並びなどを畳んで、書く所を広く取る（iPhone は .kb、Android は画面の高さで見分ける） */
-.kb #app:has(#composer:focus-within) :is(header .weekdays, #weeks, #view-toggle) { display: none; }
+.kb #app:has(#composer:focus-within) :is(header .weekdays, #weeks, #view-toggle, #month-shape) { display: none; }
 /* 書いている間は一覧が小さくなり、「上へ戻る」が上の並びに重なるので出さない */
 #app:has(#composer:focus-within) > .to-top { display: none; }
-.kb #editor:has(#edit-text:focus) :is(#editor-title, #edit-sent, #edit-photos) { display: none; }
+.kb #editor:has(#edit-text:focus) :is(.editor-head, #edit-sent, #edit-photos) { display: none; }
 @media (max-height: 640px) {
-  #app:has(#composer:focus-within) :is(header .weekdays, #weeks, #view-toggle) { display: none; }
-  #editor:has(#edit-text:focus) :is(#editor-title, #edit-sent, #edit-photos) { display: none; }
+  #app:has(#composer:focus-within) :is(header .weekdays, #weeks, #view-toggle, #month-shape) { display: none; }
+  #editor:has(#edit-text:focus) :is(.editor-head, #edit-sent, #edit-photos) { display: none; }
 }
 
-.kb #app:has(#composer:focus-within) :is(.pager, .past-card:not(.big)) { display: none; }
+.kb #app:has(#composer:focus-within) :is(.pager, .past-card:not(.big), .strip) { display: none; }
+
+/* ---------- 同じ日を、年ごとに ---------- */
+.strip { margin: 10px calc(var(--pad) * -1) 14px; }
+.strip h3 { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--pad); font-size: 15px; font-weight: 600; }
+.strip h3 button { min-height: 44px; padding: 0 4px; font-size: 14px; font-weight: 400; color: var(--gold-ink); }
+:is(.strip h3 button, .year-link)::after { content: " ›"; }
+.strip-row { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding: 0 var(--pad) 4px; }
+.strip-row button { flex: none; width: 128px; text-align: left; }
+.strip .pic { display: block; height: 96px; border-radius: 14px; overflow: hidden; background: var(--soft); }
+.strip .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.strip q { quotes: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin: 10px 12px 0; font-size: 13px; line-height: 1.5; color: var(--soft-ink); overflow-wrap: anywhere; word-break: auto-phrase; }
+.strip strong { display: block; margin-top: 7px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.strip small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--sub); }
+:is(#sameday-title, #year-title) { flex: none; min-width: 104px; font-size: 18px; font-variant-numeric: tabular-nums; }
+:is(#sameday, #year) .sheet-head { justify-content: center; gap: 4px; }
+:is(#sameday, #year) .sheet-head .icon:first-child { margin-right: auto; }
+:is(#sameday, #year) .sheet-head .icon:last-child { margin-left: auto; }
+.step { position: relative; flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: var(--fill); color: var(--soft-ink); }
+.step::after { content: ""; position: absolute; inset: -5px; } /* 押せる所は44px */
+.step svg { width: 18px; height: 18px; }
+.step:disabled { opacity: .35; }
+#sameday .step { background: var(--card); }
+:is(#sameday, #sameday .sheet-head) { background: var(--bg); }
+#sameday-list { display: grid; gap: 14px; padding: 8px 0 calc(20px + env(safe-area-inset-bottom)); }
+#sameday-list .none { padding: 40px 6px; text-align: center; color: var(--sub); font-size: 15px; }
+.same { display: block; width: 100%; padding: 14px 16px 15px; border-radius: 18px; background: var(--card); box-shadow: var(--shade); text-align: left; scroll-margin-top: 56px; }
+.same-head { display: flex; align-items: baseline; gap: 10px; font-variant-numeric: tabular-nums; }
+.same-head b { font-size: 21px; font-weight: 600; }
+.same-head span { flex: none; font-size: 13px; color: var(--sub); }
+.same-head .tag { flex: 0 1 auto; margin-left: auto; align-self: center; color: var(--gold-ink); }
+.same img { display: block; width: 100%; height: auto; aspect-ratio: 2.1; object-fit: cover; margin-top: 10px; border-radius: 12px; background: var(--hole); }
+.same p { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: baseline; margin-top: 8px; font-size: 16px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; word-break: auto-phrase; }
+.same p small { font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.same .more { display: block; margin: 8px 0 0 44px; font-size: 13px; color: var(--sub); }
+
+/* ---------- 1か月を一覧で ---------- */
+#month-shape { display: none; margin: 2px 14px 8px; }
+#month-shape button { min-height: 36px; font-size: 14px; color: var(--ink); }
+.month-view #month-shape { display: grid; }
+.month-list header :is(.weekdays, #weeks) { display: none; }
+.day-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 84px; margin-bottom: 8px; padding: 10px 12px 10px 6px; border-radius: 16px; background: var(--card); box-shadow: var(--shade); text-align: left; }
+.day-row .when { position: relative; flex: none; width: 46px; align-self: stretch; display: grid; align-content: center; justify-items: center; font-variant-numeric: tabular-nums; }
+.day-row .when b { font-size: 23px; font-weight: 600; line-height: 1.15; }
+.day-row .when small { font-size: 12px; color: var(--sub); }
+.day-row.in-trip .when { border-radius: 11px; background: var(--soft); color: var(--gold-ink); }
+.day-row.in-trip .when small { color: inherit; }
+.day-row .star-mark { position: absolute; top: -5px; right: -4px; font-size: 14px; font-style: normal; color: var(--ring); }
+.day-row .about { flex: 1; min-width: 0; }
+.day-row .gist { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.day-row .about small { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--sub); }
+.day-row > img { flex: none; width: 64px; height: 64px; border-radius: 11px; object-fit: cover; background: var(--hole); }
+
+/* ---------- 書体と行の間 ---------- */
+/* Android に入っている明朝は、書体の一覧に名前で出てこないことがあるので、端末の中から名指しで探す（通信はしない） */
+@font-face { font-family: "nikki-mincho"; src: local("Noto Serif CJK JP"), local("Noto Serif CJK JP Regular"), local("NotoSerifCJKjp-Regular"), local("Noto Serif JP"), local("NotoSerifJP-Regular"); }
+:root { --mincho: "Hiragino Mincho ProN", "nikki-mincho", "Yu Mincho", serif; }
+:root[data-face=mincho] :is(.entry .words, .past-card p, .same p, .strip q, .strip small, .day-row .gist, .memory p, .result p, #viewer-text, #draft, #edit-text, .shot textarea, #trip-cover strong, .album strong) { font-family: var(--mincho); }
+:root[data-face=mincho] .same p small { font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
+:root[data-lead=wide] .lay-standard .entry .words { padding-block: 12px; }
+:root[data-lead=wide] .lay-standard .entry .time { padding-top: 17px; }
+:root[data-lead=wide] :is(.lay-standard, .lay-chat) .entry { margin-bottom: 22px; }
+:root[data-lead=wide] .same p { line-height: 2; }
+#look-page h3 { padding-top: 12px; }
+#font-note { padding: 4px; font-size: 13px; line-height: 1.6; color: var(--sub); }
+
+/* ---------- お気に入り ---------- */
+.star svg { width: 24px; height: 24px; }
+.star[aria-pressed=true] svg, #tab-stars[aria-pressed=true] svg { fill: var(--star, var(--sun)); stroke: var(--ring); }
+.editor-head { display: flex; align-items: center; justify-content: space-between; margin: -6px 0 6px; }
+.editor-head h2#editor-title { padding: 0 2px; }
+#edit-star { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 10px; border-radius: 22px; background: var(--fill); font-size: 14px; }
+#edit-star[aria-pressed=true] { background: var(--soft); color: var(--gold-ink); }
+#viewer-star { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 8px; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; background: rgb(0 0 0 / .45); color: #fff; }
+.entry .time .fav { display: block; margin-top: -2px; font-size: 15px; font-style: normal; line-height: 1.3; color: var(--ring); }
+:is(.lay-card, .lay-heading, .lay-thread) .entry .time .fav { display: inline; margin: 0 0 0 6px; }
+#tab-stars { display: flex; align-items: center; justify-content: center; gap: 4px; }
+#tab-stars svg { width: 20px; height: 20px; }
+#stars-panel { padding-top: 0; }
+#stars-panel .trip-day b { font-size: 16px; }
+
+/* ---------- 1年をふりかえる ---------- */
+#trip-list .year { display: flex; align-items: center; justify-content: space-between; }
+#trip-list .year .year-link { font-size: 14px; font-weight: 400; color: var(--gold-ink); }
+.years .year-link { display: none; }
+#year-body { padding: 6px 0 calc(24px + env(safe-area-inset-bottom)); }
+.months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; border-radius: 16px; overflow: hidden; }
+.months button { position: relative; aspect-ratio: 1.18; background: var(--soft); color: var(--gold-ink); overflow: hidden; }
+.months img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.months b { position: absolute; left: 10px; bottom: 7px; font-size: 16px; font-weight: 600; }
+.months img + b { color: #fff; text-shadow: 0 0 4px rgb(0 0 0 / .75), 0 1px 10px rgb(0 0 0 / .6); }
+.months button:disabled { background: var(--fill); color: var(--sub); }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); margin: 14px 0 4px; padding: 13px 4px; border-radius: 16px; background: var(--fill); text-align: center; }
+.facts dt { font-size: 12.5px; color: var(--sub); }
+.facts dd { margin: 1px 0 0; font-size: 23px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.facts dd small { margin-left: 2px; font-size: 12px; font-weight: 400; color: var(--sub); }
+#year-body .chips.wrap { padding-bottom: 4px; }
+.year-stars { padding-bottom: 14px; }
+.year-stars .trip-day b { font-size: 15px; }
+
+/* ---------- 思い出をひとつ ---------- */
+.memory { display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 4px 0 6px; padding: 6px 12px 14px 14px; border-radius: 18px; background: var(--soft); }
+.memory h3 { font-size: 15px; font-weight: 600; color: var(--gold-ink); }
+.memory-next { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 4px; font-size: 14px; color: var(--gold-ink); }
+.memory-next svg { width: 20px; height: 20px; }
+.memory-open { grid-column: 1 / -1; display: grid; grid-template-columns: 1.7fr 1fr; align-items: center; gap: 10px 16px; text-align: left; }
+.memory .pic { display: block; aspect-ratio: 1.33; border-radius: 13px; overflow: hidden; background: var(--hole); }
+.memory .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.memory .when { display: grid; justify-items: center; font-variant-numeric: tabular-nums; }
+.memory .when b { font-size: 34px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+.memory .when small { font-size: 14px; color: var(--soft-ink); }
+.memory p { grid-column: 1 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; word-break: auto-phrase; }
+
+/* ---------- 撮った時刻に分けて入れる ---------- */
+#sorter-lead { padding: 4px 4px 2px; font-size: 14px; line-height: 1.7; color: var(--sub); }
+#sorter-list { flex: 1 0 auto; padding-bottom: 14px; }
+.shot { display: grid; grid-template-columns: 54px minmax(0, 1fr); align-items: start; gap: 8px 6px; padding: 10px 0 12px; border-top: 1px solid var(--line); }
+.shot b { padding-top: 2px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.shot .pics { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+.shot .pics > * { flex: none; width: 82px; height: 82px; border-radius: 11px; object-fit: cover; background: var(--hole); }
+.shot textarea { grid-column: 2; width: 100%; min-height: 44px; padding: 10px 14px; border: 0; border-radius: 14px; background: var(--fill); font-size: 16px; line-height: 1.5; resize: none; overflow: hidden; scroll-margin: 70px 0 24px; }
+.foot { position: sticky; bottom: 0; margin: 0 -14px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); background: var(--card); box-shadow: 0 -1px 0 var(--line); }
+.foot .text { min-height: 50px; }
+.foot .primary { flex: 1; font-variant-numeric: tabular-nums; }
+#sorter:has(textarea:focus) .foot { position: static; } /* 打っている間は、書いている所に重ねない */

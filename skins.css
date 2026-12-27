@@ -492,3 +492,22 @@
   #trip-list.years .year { margin: 0; padding: 0 3px; }
   #trip-list.years .year button { padding: 0; font-size: 15px; white-space: nowrap; }
 }
+
+/* ---------- 行の間「ゆったり」 ----------
+   着せ替えごとに決めてある行の高さより、選んだほうを優先する。メモ風だけは罫線に合わせてあるので変えない */
+:root[data-lead=wide][data-skin]:not([data-skin=memo]) .entry .words { line-height: 2.05; }
+
+/* ---------- お気に入り・同じ日・一覧 ---------- */
+:root:not([data-skin=nikki]) { --star: var(--ring); }
+/* 時刻が名前の横に並ぶものは、星も横に並べる */
+:root:is([data-skin=x], [data-skin=insta]) .entry .time .fav, :root[data-skin=discord] .entry:first-child .time .fav { display: inline; margin: 0 0 0 6px; }
+:root[data-skin=mixi] .entry .time:has(.fav) { flex-wrap: wrap; align-content: flex-start; }
+:root[data-skin=mixi] .entry .time .fav { width: 100%; margin: 0; }
+:root[data-skin=mixi] #tab-stars[aria-pressed=true] svg { fill: currentColor; stroke: currentColor; } /* 選んだタブの地が、星と同じ色なので */
+:root[data-skin=discord] .entry:has(.fav) { min-height: 44px; } /* 時刻の下の星が、次の時刻に詰まらないように */
+:root[data-skin=notion] .strip { --pad: 20px; }
+:root[data-skin=mixi] .strip { --pad: 10px; }
+/* 革の上にあるが、切り替えの地は紙の色なので、字も紙の上の色にする */
+:root[data-skin=memo] #month-shape { --ink: #3b2a12; }
+:root[data-skin=memo][data-theme=dark] #month-shape { --ink: #efe5bb; }
+:root[data-skin] .month-list #timeline { padding-top: 14px; }
