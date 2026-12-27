@@ -266,8 +266,8 @@ mark { background: var(--sun); color: var(--sun-ink); border-radius: 3px; }
 #draft-when { flex: 0 0 100%; white-space: nowrap; display: flex; align-items: center; gap: 8px; padding-left: 8px; font-size: 14px; }
 #draft-when label { position: relative; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px 0 10px; border-radius: 20px; background: var(--soft); color: var(--gold-ink); font-variant-numeric: tabular-nums; }
 #draft-when label:focus-within { box-shadow: inset 0 0 0 1.5px var(--ring); }
-#draft-when svg { width: 18px; height: 18px; }
-#draft-time { width: 3.4em; min-height: 40px; padding: 0; border: 0; border-bottom: 1px dashed var(--ring); border-radius: 0; background: none; color: inherit; font: inherit; font-size: 17px; text-align: center; outline: none; }
+#draft-when svg { flex: none; width: 15px; height: 15px; margin-right: -2px; }
+#draft-time { width: 3.4em; min-height: 40px; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; font-size: 17px; text-align: center; outline: none; }
 #draft-time[aria-invalid=true] { color: var(--danger); }
 #draft-when button.hide-kb, .hide-kb { display: none; }
 #update { display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 18px; background: var(--soft); color: var(--gold-ink); font-size: 15px; }
@@ -502,6 +502,13 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #composer.writing .quick { display: none; }
 #composer.writing { padding: 10px 10px calc(8px + env(safe-area-inset-bottom)); row-gap: 8px; }
 .kb #composer.writing { padding-bottom: 8px; }
+/* 書きかけを、1行にたたんだ帯。押すと続きを書ける */
+#draft-more { order: 1; flex: 1; min-width: 0; height: 48px; padding: 0 54px 0 18px; border-radius: 24px; background: var(--fill); color: var(--ink); font-size: 17px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#composer:not(.folded) #draft-more, #composer.folded :is(#draft, #add-photo, #draft-when) { display: none; }
+#composer.folded #send { display: grid; order: 2; margin: 0 4px 0 -50px; z-index: 1; }
+#composer.away #send { display: none; }
+#draft-more small { margin-right: 8px; font-size: 14px; color: var(--soft-ink, var(--gold-ink)); font-variant-numeric: tabular-nums; }
+#composer.away #draft-more { padding-right: 18px; }
 .writing #draft { flex: 0 0 100%; border-radius: 16px; padding: 11px 16px; }
 #composer.writing > .spacer { display: block; order: 4; }
 .writing #draft-when { order: 2; flex: none; gap: 6px; padding: 0; }
@@ -678,7 +685,7 @@ mark { padding: 1px 0; }
 .quick { letter-spacing: -.01em; }
 #open-trips { font-size: 11px; }
 #draft::placeholder { white-space: nowrap; }
-@media (max-width: 380px) { #composer:not(.writing) #draft { font-size: 16px; padding: 12px 40px 12px 15px; } #composer:not(.writing) #add-photo { margin-left: -46px; margin-right: 2px; } }
+@media (max-width: 380px) { #composer:not(.writing) #draft { font-size: 16px; padding: 12px 40px 12px 15px; } #composer:not(.writing) #add-photo { margin-left: -46px; margin-right: 2px; } #draft-more { font-size: 16px; padding: 0 50px 0 15px; } #composer.folded #send { margin: 0 2px 0 -48px; } }
 /* キーボードが出て狭いときは、日付の並びを畳んで、書いたものを見えるようにする */
 @media (max-height: 640px) { #app:has(#composer:focus-within) :is(header .weekdays, #weeks, #view-toggle, .pager, .past-card:not(.big), .strip) { display: none; } }
 

@@ -113,7 +113,7 @@
   .past-card:not(.big) p { width: max-content; max-width: 100%; padding: 8px 14px; border-radius: 4px 18px 18px; background: var(--card); font-size: var(--words); -webkit-line-clamp: 2; }
   .pager small { color: var(--sub); }
   .pager .prev span::before, .pager .next span::after { color: inherit; }
-  #draft { border-radius: 22px; }
+  :is(#draft, #draft-more) { border-radius: 22px; }
   #send { background: none; color: var(--ring); }
   #send svg { width: 30px; height: 30px; }
   #send:disabled { background: none; color: var(--sub); }
@@ -248,7 +248,7 @@
   .past-card:not(.big)::before { content: "💡"; font-size: 19px; line-height: 1.2; }
   .past-card:not(.big) img { order: 2; border-radius: 4px; }
   .past-card.big { border-radius: 6px; }
-  :is(#draft, .query, .tabs, .tabs button, .text, .chip, .suggest button, #month-grid button, .trip-row, .chips button, #trip-nav button, #draft-when label, #draft-when button) { border-radius: 6px; }
+  :is(#draft, #draft-more, .query, .tabs, .tabs button, .text, .chip, .suggest button, #month-grid button, .trip-row, .chips button, #trip-nav button, #draft-when label, #draft-when button) { border-radius: 6px; }
   .album { border-radius: 6px; }
   .wall { border-radius: 4px; }
   #send { border-radius: 6px; }
@@ -289,7 +289,7 @@
   .lay-skin .link { color: var(--green); text-decoration: none; }
   .past-card:not(.big) { margin: 12px 0 12px 54px; width: auto; border-radius: 5px; background: var(--card); box-shadow: inset 4px 0 0 var(--sun), inset 0 0 0 1px var(--line); padding-left: 18px; }
   .past-card:not(.big) img { order: 2; border-radius: 5px; }
-  :is(#draft, .query, .text, .tabs, .tabs button, .chips button, .album, #month-grid button, #trip-nav button) { border-radius: 8px; }
+  :is(#draft, #draft-more, .query, .text, .tabs, .tabs button, .chips button, .album, #month-grid button, #trip-nav button) { border-radius: 8px; }
   #send { border-radius: 8px; }
 }
 
@@ -339,12 +339,12 @@
   .past-card:not(.big) small { color: #7a3f12; }
   .past-card:not(.big) img { border-radius: 2px; }
   .pager { margin-left: 62px; }
-  #draft { border-radius: 9px; background: #fdf8d8; color: #33280f; box-shadow: inset 0 1px 3px rgb(0 0 0 / .4); }
+  :is(#draft, #draft-more) { border-radius: 9px; background: #fdf8d8; color: #33280f; box-shadow: inset 0 1px 3px rgb(0 0 0 / .4); }
   #draft::placeholder { color: #6a5723; }
   #composer #add-photo { color: #6a5723; }
   #composer.writing #add-photo { color: var(--ink); }
   #composer { box-shadow: 0 -1px 0 rgb(0 0 0 / .5); }
-  &[data-theme=dark] #draft { background: #3b3625; color: #efe5bb; }
+  &[data-theme=dark] :is(#draft, #draft-more) { background: #3b3625; color: #efe5bb; }
   &[data-theme=dark] #draft::placeholder { color: #bfb07a; }
   &[data-theme=dark] #composer:not(.writing) #add-photo { color: #bfb07a; }
   &[data-theme=dark] .past-card:not(.big) { background: #dad2b4; }
@@ -408,7 +408,7 @@
   &[data-theme=dark] .past-card small { color: #ffb14d; }
   .pager button { font-weight: 700; }
   #composer { box-shadow: 0 -2px 0 var(--edge); }
-  #draft { border: 2px solid var(--edge); border-radius: 16px; font-weight: 500; }
+  :is(#draft, #draft-more) { border: 2px solid var(--edge); border-radius: 16px; font-weight: 500; }
   .quick { font-weight: 700; }
   .quick svg { color: var(--ring); stroke-width: 2; }
   .quick + .quick svg { color: #ff9600; }
@@ -478,7 +478,7 @@
   .past-card:not(.big) p { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
   .pager .prev span::before { content: "<< "; } .pager .next span::after { content: " >>"; }
   .pager span { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
-  :is(#draft, .query) { border: 1px solid var(--line); border-radius: 2px; background: var(--card); }
+  :is(#draft, #draft-more, .query) { border: 1px solid var(--line); border-radius: 2px; background: var(--card); }
   :is(.text, .tabs, .tabs button, .chips button, #trip-nav button, #month-grid button, .suggest button, #draft-when label, #draft-when button, #send, .chip, .past-card.big, .album, .wall, .quick) { border-radius: 2px; }
   .text, #send { border: 1px solid var(--line); background: linear-gradient(#fff6e4, #f2d9a8); color: #3a2200; }
   &[data-theme=dark] .text, &[data-theme=dark] #send { background: linear-gradient(#4a3a1f, #33281a); color: var(--ink); }

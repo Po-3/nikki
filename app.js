@@ -314,7 +314,7 @@ function dayBeside(way) {
   return near;
 }
 sideTurn($("timeline"), $("turn-sign"), {
-  usable: () => !monthView && !when && !picking, // 書いている途中で日が変わると、別の日に入ってしまう
+  usable: () => !monthView && (!when || folded) && !picking, // 書いている途中で日が変わると、別の日に入ってしまう
   name: (way) => { const d = dayBeside(way); return d && (d === todayKey() ? "今日" : dayText(d)); },
   go: (way) => { const d = dayBeside(way); if (d) select(d); },
 });
@@ -712,7 +712,7 @@ const draftPhotos = photoTray($("draft-photos"), () => {
 // 記録する時刻。書き終えて送ったときではなく、入力欄を押したとき { day, time, at }。picked は自分で選び直した時刻、taken は付けた写真を撮った { date, time }
 let when = null;
 const draftEmpty = () => !$("draft").value.trim() && !draftPhotos.list.length && !addingPhotos;
-const clockNow = () => ({ day: todayKey(), time: nowTime(), at: Date.now() });
+const clockNow = () => ({ day: todayKey(), time: nowTime(), at: Date.now(), on: selected }); // on は、開いていた日
 
 /** いまの下書きが入る日と時刻。自分で選んだ時刻、文の先頭に書いた時刻、入力欄を押した時刻の順に使う */
 function draftPlace() {
@@ -726,9 +726,23 @@ function draftPlace() {
   return { date: chosen ? todayKey() : w.day, time };
 }
 
-function renderWhen() {
+/** 書く欄の道具を使っているか。同じ帯に並ぶ「さがす」などは含めない */
+function usingDraft() {
+  const box = document.activeElement;
+  return $("composer").contains(box) && !box.closest(folded ? ".quick, #way-back, #draft-more, #send" : ".quick, #way-back, #draft-more");
+}
+let folded = false; // キーボードを閉じて、書きかけの文を1行の帯にたたんでいるか。写真は、たたむと見えなくなるので広げたままにする
+/** fold は、欄を離れきったと分かっているときだけ渡す。欄から欄へ移る途中でたたむと、移る先が隠れてしまう */
+function renderWhen(fold = false) {
+  const text = $("draft").value.trim();
+  folded = (folded || fold) && !!when && !!text && !draftPhotos.list.length && !addingPhotos && !choosing && !$("sorter").open && !usingDraft();
   $("draft-when").hidden = !when;
-  $("composer").classList.toggle("writing", !!when);
+  $("composer").classList.toggle("writing", !!when && !folded);
+  $("composer").classList.toggle("folded", folded);
+  // ほかの日を開いているときに押すと、その日に入ってしまう。広げて、入る日を見てから送ってもらう
+  $("composer").classList.toggle("away", folded && (when.on ?? selected) !== selected);
+  // 時刻を自分で直してあれば、見えないまま送らないように、帯にも出す
+  $("draft-more").replaceChildren(...(folded ? [when.picked ? el("small", "", draftPlace().time) : "", text.replace(/\s+/g, " ").slice(0, 80)] : []));
   showWay();
   if (!when) return;
   const { date, time } = draftPlace();
@@ -741,6 +755,7 @@ function startWriting() {
   choosing = false;
   clearTimeout(leaving); // 閉じてすぐ押し直したとき
   if (!when || (draftEmpty() && !when.picked)) when = clockNow();
+  when.on = selected;
   renderWhen();
 }
 function stopWriting() {
@@ -748,10 +763,20 @@ function stopWriting() {
   renderWhen();
   fitDraft();
 }
-/** 何も書かないまま欄を離れていたら片付けて、「さがす」「ふりかえり」の並ぶ形へ戻す。写真を選んでいる間は残す */
+/** 欄を離れていたら、「さがす」「ふりかえり」の並ぶ1行の帯へ戻す。何も書いていなければ片付け、書きかけの文はたたむ。写真を選んでいる間は残す */
 function tidyDraft() {
-  if (when && !choosing && !$("sorter").open && draftEmpty() && !$("composer").contains(document.activeElement)) stopWriting();
+  if (!when) return;
+  if (draftEmpty() && !choosing && !$("sorter").open && !usingDraft()) stopWriting();
+  else renderWhen(true);
 }
+$("draft-more").addEventListener("click", () => {
+  const t = $("draft"), { selectionStart, selectionEnd } = t;
+  $("composer").classList.remove("folded"); // 隠れている欄には入れないので、先に広げる
+  $("composer").classList.add("writing");
+  t.focus();
+  t.setSelectionRange(selectionStart, selectionEnd); // 前に書いていた所から続ける
+  fitDraft();
+});
 window.addEventListener("focus", () => setTimeout(tidyDraft)); // ほかのアプリや、写真を選ぶ画面から戻ったとき
 function pickTime(time) {
   when = { ...(when ?? clockNow()), picked: time };
@@ -763,8 +788,10 @@ function pickTime(time) {
 $("draft").addEventListener("focus", startWriting);
 $("draft").addEventListener("click", startWriting);
 $("composer").addEventListener("focusout", (e) => {
-  // 何も書かずに離れたら片付ける。写真を選びに行っただけのときは残す
-  if (document.hasFocus() && !$("composer").contains(e.relatedTarget) && draftEmpty()) stopWriting();
+  // 写真を選びに行っただけのときは残す
+  if (!document.hasFocus() || $("composer").contains(e.relatedTarget)) return;
+  if (draftEmpty()) stopWriting();
+  else setTimeout(tidyDraft, 80); // 時刻の欄やボタンを押して離れたのなら、それが済むまで待つ
 });
 
 /* 時刻の欄。押したらその場で数字を打つ（「1305」「905」「13:05」のどれでもよい） */
@@ -812,6 +839,7 @@ setInterval(() => { if (when && !document.hidden) renderWhen(); }, 15000);
  * （iPhone では 40vh などの決まった高さだと、キーボードの裏まで伸びてしまうので、実際に空いている高さを測る）
  */
 function fitDraft() {
+  if (folded) { $("send").disabled = false; return; }
   const t = $("draft"), at = t.scrollTop;
   t.style.height = "auto";
   const need = t.scrollHeight, others = $("composer").offsetHeight - t.offsetHeight; // others は時刻・写真・候補などの高さ
@@ -1417,7 +1445,7 @@ function dropWay() { wayBack = null; showWay(); }
 
 /** 戻る案内と、Android の「戻る」・パソコンの Esc。書いている間は、どちらも出さない・効かせない */
 function showWay() {
-  const on = !!wayBack && !when;
+  const on = !!wayBack && (!when || folded);
   $("way-back").hidden = !on;
   if (!("CloseWatcher" in self) || on === !!backKey) return;
   if (!on) { backKey.destroy(); backKey = null; return; }
@@ -3026,10 +3054,10 @@ async function takeShared() {
 let fitted = 0;
 let fittedWidth = 0;
 let leaving = 0;
-/** Android は、キーボードだけを閉じても入力欄から離れない。何も書いていなければ、書くのをやめたことにする */
-function leaveEmptyDraft(height) {
+/** Android は、キーボードだけを閉じても入力欄から離れない。こちらで離れて、1行の帯へ戻す */
+function leaveDraft(height) {
   const box = document.activeElement;
-  if (window.visualViewport.height > height - 50 && !document.hidden && matchMedia("(pointer: coarse)").matches && draftEmpty() && $("composer").contains(box)) box.blur();
+  if (window.visualViewport.height > height - 50 && !document.hidden && matchMedia("(pointer: coarse)").matches && $("composer").contains(box)) box.blur();
 }
 function fitViewport() {
   const vv = window.visualViewport;
@@ -3043,7 +3071,7 @@ function fitViewport() {
   // 見える高さが変わったときだけ合わせ直す（上へ送って読み返しているときに、下へ戻さないため）
   if (vv.height === fitted) return;
   clearTimeout(leaving);
-  if (vv.width === fittedWidth && vv.height - fitted > 150) leaving = setTimeout(leaveEmptyDraft, 400, vv.height); // すぐ出直すことがあるので、少し待つ
+  if (vv.width === fittedWidth && vv.height - fitted > 150) leaving = setTimeout(leaveDraft, 400, vv.height); // すぐ出直すことがあるので、少し待つ
   fitted = vv.height;
   fittedWidth = vv.width;
   fitDraft();
