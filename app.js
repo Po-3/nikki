@@ -549,16 +549,24 @@ function photoTray(box, onChange) {
 
 let photoTarget = null;
 let addingPhotos = 0;
+let choosing = false; // 写真を選びに行ってから、選んだ写真を付け終えるか、選ばずに閉じるまで
 
 function pickPhotos(tray) {
   photoTarget = tray;
+  choosing = true;
   $("photo-file").click();
 }
+function donePicking() {
+  choosing = false;
+  tidyDraft();
+}
+$("photo-file").addEventListener("cancel", donePicking);
 
 $("photo-file").addEventListener("change", (e) => {
   const files = [...e.target.files];
   e.target.value = "";
-  if (files.length && photoTarget) sortOrAdd(photoTarget, files);
+  if (files.length && photoTarget) sortOrAdd(photoTarget, files).finally(donePicking);
+  else donePicking();
 });
 
 async function addPhotosTo(tray, files) {
@@ -695,6 +703,8 @@ $("viewer").addEventListener("close", () => {
 
 const draftPhotos = photoTray($("draft-photos"), () => {
   if (when?.taken && !draftPhotos.list.length) { when = clockNow(); renderWhen(); dropTakenToast(); } // 写真を外したら、いまの時刻に戻す
+  if (!when && draftPhotos.list.length) { when = clockNow(); renderWhen(); } // ほかのアプリから写真だけ届いたとき
+  tidyDraft();
   fitDraft();
   keepDraft();
 });
@@ -728,6 +738,8 @@ function renderWhen() {
 
 /** 書き始め。まだ何も書いていなければ、押し直すたびにその時刻にする */
 function startWriting() {
+  choosing = false;
+  clearTimeout(leaving); // 閉じてすぐ押し直したとき
   if (!when || (draftEmpty() && !when.picked)) when = clockNow();
   renderWhen();
 }
@@ -736,6 +748,11 @@ function stopWriting() {
   renderWhen();
   fitDraft();
 }
+/** 何も書かないまま欄を離れていたら片付けて、「さがす」「ふりかえり」の並ぶ形へ戻す。写真を選んでいる間は残す */
+function tidyDraft() {
+  if (when && !choosing && !$("sorter").open && draftEmpty() && !$("composer").contains(document.activeElement)) stopWriting();
+}
+window.addEventListener("focus", () => setTimeout(tidyDraft)); // ほかのアプリや、写真を選ぶ画面から戻ったとき
 function pickTime(time) {
   when = { ...(when ?? clockNow()), picked: time };
   dropTakenToast();
@@ -2349,6 +2366,7 @@ async function readShots() {
   addingPhotos--;
   job.reading = false;
   fitDraft();
+  tidyDraft();
   if (sorting !== job || shotsLeft()) return;
   if (job.groups.some((g) => !g.photos.length)) {
     job.groups = job.groups.filter((g) => g.photos.length);
@@ -2358,6 +2376,7 @@ async function readShots() {
   if (job.unreadable) toast(`${job.unreadable}枚は、この端末では読み込めない形式でした。`);
 }
 $("sorter").addEventListener("close", () => {
+  tidyDraft();
   if (sorting.done || $("sorter").open) return;
   const job = sorting;
   toast("写真は入れていません", "分ける画面に戻る", () => { sorting = job; openSorter(); });
@@ -3005,6 +3024,13 @@ async function takeShared() {
 /* ---------- キーボードと画面の高さ（iPhone） ---------- */
 
 let fitted = 0;
+let fittedWidth = 0;
+let leaving = 0;
+/** Android は、キーボードだけを閉じても入力欄から離れない。何も書いていなければ、書くのをやめたことにする */
+function leaveEmptyDraft(height) {
+  const box = document.activeElement;
+  if (window.visualViewport.height > height - 50 && !document.hidden && matchMedia("(pointer: coarse)").matches && draftEmpty() && $("composer").contains(box)) box.blur();
+}
 function fitViewport() {
   const vv = window.visualViewport;
   if (!vv || vv.scale > 1.01) return;
@@ -3016,7 +3042,10 @@ function fitViewport() {
   root.classList.toggle("kb", innerHeight - vv.height > 80);
   // 見える高さが変わったときだけ合わせ直す（上へ送って読み返しているときに、下へ戻さないため）
   if (vv.height === fitted) return;
+  clearTimeout(leaving);
+  if (vv.width === fittedWidth && vv.height - fitted > 150) leaving = setTimeout(leaveEmptyDraft, 400, vv.height); // すぐ出直すことがあるので、少し待つ
   fitted = vv.height;
+  fittedWidth = vv.width;
   fitDraft();
   fitEdit();
   fitShot();
@@ -3108,6 +3137,7 @@ document.addEventListener("visibilitychange", () => {
   if (today !== lastToday && selected === lastToday) selected = today;
   lastToday = today;
   if (when && draftEmpty() && Date.now() - when.at > 180000) when = clockNow(); // 開いたまま離れていた空の欄
+  tidyDraft();
   renderWhen();
   load();
   if (Date.now() - checkedAt > 600000) checkUpdate().catch(() => {}); // 開き直したときにも、新しい版を調べる
