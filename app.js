@@ -788,10 +788,11 @@ function pickTime(time) {
 $("draft").addEventListener("focus", startWriting);
 $("draft").addEventListener("click", startWriting);
 $("composer").addEventListener("focusout", (e) => {
-  // 写真を選びに行っただけのときは残す
-  if (!document.hasFocus() || $("composer").contains(e.relatedTarget)) return;
-  if (draftEmpty()) stopWriting();
-  else setTimeout(tidyDraft, 80); // 時刻の欄やボタンを押して離れたのなら、それが済むまで待つ
+  if ($("composer").contains(e.relatedTarget)) return;
+  // ATOK などの「×」や、iPad の閉じるキーは、画面ごと入力をやめる（hasFocus が false になる）。ほかのアプリへ移ったときと見分けが付かないので、
+  // 少し待ってから、欄に残っているかどうかだけで決める。時刻の欄やボタンを押して離れたときも、それが済むまで待てる
+  if (draftEmpty() && document.hasFocus()) stopWriting();
+  else setTimeout(tidyDraft, 80);
 });
 
 /* 時刻の欄。押したらその場で数字を打つ（「1305」「905」「13:05」のどれでもよい） */
@@ -902,7 +903,13 @@ function keepDraft() {
   } catch { /* 下書きは残せなくても書ける */ }
 }
 
-$("draft").addEventListener("input", () => { if (!when) when = clockNow(); renderWhen(); fitDraft(); keepDraft(); });
+$("draft").addEventListener("input", () => {
+  if (!when) when = clockNow();
+  renderWhen();
+  fitDraft();
+  keepDraft();
+  if (document.activeElement !== $("draft")) setTimeout(tidyDraft, 80); // 離れたあとに、変換中の文字が決まったとき
+});
 
 $("draft").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) $("composer").requestSubmit();
@@ -3054,10 +3061,14 @@ async function takeShared() {
 let fitted = 0;
 let fittedWidth = 0;
 let leaving = 0;
-/** Android は、キーボードだけを閉じても入力欄から離れない。こちらで離れて、1行の帯へ戻す */
+let lowest = 0; // キーボードが出ていた間の、いちばん低い高さ。少しずつ閉じていく端末でも、閉じたと分かるように
+/** キーボードが閉じたのに、入力欄から離れていないことがある（Android の「戻る」、ATOK などの「×」）。こちらで離れて、1行の帯へ戻す */
 function leaveDraft(height) {
+  if (window.visualViewport.height < height - 50 || document.hidden) return;
+  lowest = window.visualViewport.height;
   const box = document.activeElement;
-  if (window.visualViewport.height > height - 50 && !document.hidden && matchMedia("(pointer: coarse)").matches && $("composer").contains(box)) box.blur();
+  if (matchMedia("(pointer: coarse)").matches && $("composer").contains(box)) box.blur();
+  setTimeout(tidyDraft, 80); // すでに離れていて、広いまま残っているとき
 }
 function fitViewport() {
   const vv = window.visualViewport;
@@ -3071,7 +3082,8 @@ function fitViewport() {
   // 見える高さが変わったときだけ合わせ直す（上へ送って読み返しているときに、下へ戻さないため）
   if (vv.height === fitted) return;
   clearTimeout(leaving);
-  if (vv.width === fittedWidth && vv.height - fitted > 150) leaving = setTimeout(leaveDraft, 400, vv.height); // すぐ出直すことがあるので、少し待つ
+  lowest = vv.width === fittedWidth ? Math.min(lowest, vv.height) : vv.height;
+  if (vv.height - lowest > 150) leaving = setTimeout(leaveDraft, document.hasFocus() ? 400 : 50, vv.height); // ほかのアプリから戻ったときなど、すぐ出直すことがあるので少し待つ。「×」なら出直さない
   fitted = vv.height;
   fittedWidth = vv.width;
   fitDraft();
