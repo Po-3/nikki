@@ -1067,8 +1067,8 @@ function openTripEditor(trip) {
   $("trip-editor").showModal();
 }
 
-$("open-trips").addEventListener("click", () => { $("unit-query").value = ""; renderUnits(); $("trips").showModal(); });
-$("unit-query").addEventListener("input", renderUnits);
+$("open-trips").addEventListener("click", () => { $("unit-query").value = ""; tabAt = {}; renderUnits(); $("trips").showModal(); });
+$("unit-query").addEventListener("input", () => { tabAt = {}; renderUnits(); });
 $("unit-query").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("unit-query").blur(); });
 $("new-trip").addEventListener("click", () => openTripEditor(null));
 $("trip-edit").addEventListener("click", () => openTripEditor(trips.find((t) => t.id === tripId)));
@@ -1404,12 +1404,19 @@ $("spot-not").addEventListener("click", () => {
 
 $("sort-recent").addEventListener("click", () => { spotSort = "recent"; renderSpots(); });
 $("sort-count").addEventListener("click", () => { spotSort = "count"; renderSpots(); });
+let tabNow = "trips", tabAt = {}; // いま開いているタブと、タブごとに見ていた位置
 for (const which of ["trips", "spots", "fixes"]) {
   $(`tab-${which}`).addEventListener("click", () => {
+    const box = $("trips"), at = box.scrollTop;
+    tabAt[tabNow] = at;
+    tabNow = which;
     for (const w of ["trips", "spots", "fixes"]) {
       $(`${w}-panel`).hidden = w !== which;
       $(`tab-${w}`).setAttribute("aria-pressed", w === which);
     }
+    // タブが上に止まっているときは、止まったまま前に見ていた所へ。まだ上にいるときは動かさない
+    const query = $("unit-query"), stuck = query.offsetTop + query.offsetHeight - box.querySelector(".sheet-head").offsetHeight;
+    if (at >= stuck) box.scrollTop = Math.max(stuck, tabAt[which] ?? 0);
   });
 }
 

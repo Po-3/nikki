@@ -189,12 +189,15 @@ dialog.tall { padding-bottom: 0; }
 .tall[open] { display: flex; flex-direction: column; }
 .tall > * { flex: none; }
 .days { flex: 1 0 auto; background: var(--gray); margin: 0 -14px; padding: 4px 14px calc(14px + env(safe-area-inset-bottom)); }
-#unit-query { flex: none; width: 100%; margin: 4px 0 8px; }
+#unit-query { display: block; width: 100%; margin: 4px 0 0; }
 #trip-query { flex: none; width: 100%; margin: 0 0 12px; }
 #trip-found { white-space: pre-line; padding-bottom: 12px; text-align: center; color: var(--sub); font-size: 13px; line-height: 1.6; }
 #trip-found:empty { display: none; }
 ::highlight(trip-hit) { background-color: #ffe08a; color: #3a2c08; }
 .tabs { display: grid; grid-template-columns: repeat(3, 1fr); background: #f3f2f0; border-radius: 12px; padding: 3px; margin: 4px 0 12px; }
+/* 一覧を下まで送っても、別のタブへすぐ移れるようにする。白い帯は、すき間から一覧が透けないため */
+.tabs-bar { position: sticky; top: 44px; z-index: 2; margin: 0 -14px 4px; padding: 10px 14px 8px; background: #fff; }
+.tabs-bar .tabs { margin: 0; }
 .tabs button { min-height: 42px; border-radius: 10px; font-size: 15px; }
 .tabs [aria-pressed=true] { background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 #trip-list, #spot-list, #fix-list { padding: 6px 0 calc(14px + env(safe-area-inset-bottom)); }
