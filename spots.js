@@ -5,6 +5,7 @@
 // 「場所ではない」としたものは { ..., hidden: true } で保存し、もう出さない
 import { normalize, flatten } from "./search.js";
 import { findPlaces, arrivedAt } from "./places.js";
+import { urlsIn, ownWords } from "./links.js";
 
 export const MIN_NAME = 2;
 export const MAX_NAME = 40;
@@ -16,7 +17,10 @@ let autoByName = new Map(); // 正規化した名前 → 自動で見つけた�
 let arrived = null;         // 「〇〇到着」と何度も書いている〇〇。どこに出てきても場所とみなす
 const placesOf = new WeakMap(); // 日記 → 見つけた場所。文が変わると日記ごと新しくなるので、作り直さなくてよい
 const readPlaces = (e) => {
-  if (!placesOf.has(e)) placesOf.set(e, { found: findPlaces(e.text), arrived: arrivedAt(e.text) });
+  if (!placesOf.has(e)) {
+    const text = ownWords(e.text);
+    placesOf.set(e, { found: findPlaces(text), arrived: arrivedAt(text) });
+  }
   return placesOf.get(e);
 };
 const escape = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -62,9 +66,9 @@ export const findByName = (name) => byName.get(normalize(name)) ?? autoByName.ge
 /** 日記の本文に出てくるスポット [{ from, to, spot }] */
 export function spotsIn(entry) {
   if (!cache.has(entry)) {
-    const list = [];
+    const list = [], text = ownWords(entry.text);
     if (pattern) {
-      const { flat, from, to } = flatten(entry.text);
+      const { flat, from, to } = flatten(text);
       for (const m of flat.matchAll(pattern)) list.push({ from: from[m.index], to: to[m.index + m[0].length - 1], spot: byName.get(m[0]) });
     }
     // 登録した名前を先に当て、重ならない所にだけ自動で見つけたものを置く
@@ -74,7 +78,7 @@ export function spotsIn(entry) {
     };
     if (autoByName.size) {
       for (const p of readPlaces(entry).found) place(p.from, p.to, p.name);
-      if (arrived) for (const m of entry.text.matchAll(arrived)) place(m.index, m.index + m[0].length, m[0]);
+      if (arrived) for (const m of text.matchAll(arrived)) place(m.index, m.index + m[0].length, m[0]);
     }
     cache.set(entry, list.sort((a, b) => a.from - b.from));
   }
@@ -95,10 +99,11 @@ export function visitDays(spot, entries, today) {
 const STOP = "\\s@＠、。，．,!！?？()（）「」『』【】\\[\\]/:：;；\"'…";
 const TAGGED = new RegExp(`(^|[^A-Za-z0-9._+-])[@＠]([^${STOP}]+)`, "g");
 
-/** 「@箱根湯本駅」の @ を外し、まだ無い名前を返す。メールアドレスの @ には触らない */
+/** 「@箱根湯本駅」の @ を外し、まだ無い名前を返す。メールアドレスやURLの @ には触らない */
 export function takeTags(text) {
-  const names = [];
-  const clean = text.replace(TAGGED, (all, before, name) => {
+  const names = [], urls = urlsIn(text);
+  const clean = text.replace(TAGGED, (all, before, name, at) => {
+    if (urls.some((u) => at >= u.from && at < u.to)) return all;
     const length = [...name].length;
     if (length < MIN_NAME || length > MAX_NAME) return all;
     // 「@箱根湯本駅でお昼」と続けて書いても、登録済みの名前で始まっていれば新しくは作らない
@@ -112,5 +117,5 @@ export function takeTags(text) {
 /** カーソルの直前が「@なにか」なら、その範囲と文字 */
 export function tagAt(text, caret) {
   const m = /(^|[^A-Za-z0-9._+-])[@＠]([^\s@＠]*(?: [A-Za-z0-9][^\s@＠]*)*)$/.exec(text.slice(0, caret));
-  return m && { start: m.index + m[1].length, query: m[2] };
+  return m && !/https?:\/\/\S*$/i.test(text.slice(0, m.index + 1)) ? { start: m.index + m[1].length, query: m[2] } : null;
 }

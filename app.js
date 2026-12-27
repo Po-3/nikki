@@ -8,6 +8,7 @@ import { guard, keepKeyboard } from "./rescue.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
 import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
+import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
 import { photoZoom, pullToClose, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
@@ -199,6 +200,19 @@ function photoGrid(entry, photos) {
   return grid;
 }
 
+/** 文の中のURLを、押すと開くものにする。YouTube の動画は、サムネイルのついた札にする */
+function urlLink({ url, name, movie, play }) {
+  const a = Object.assign(el("a", "url", `${name}のリンク`), { href: url, target: "_blank", rel: "noopener noreferrer", draggable: false });
+  a.addEventListener("click", (e) => e.stopPropagation()); // 日記を直す画面は開かない
+  if (play) a.classList.add("play");
+  if (!movie) return a;
+  a.classList.add("movie");
+  const pic = el("span", "pic");
+  a.prepend(pic);
+  movieImage(movie).then((src) => { pic.style.backgroundImage = `url(${src})`; }, () => { a.classList.remove("movie"); pic.remove(); }); // 取れなければ、ふつうのリンクにする
+  return a;
+}
+
 function entryRow(entry) {
   const row = el("div", "entry");
   row.dataset.id = entry.id;
@@ -214,11 +228,14 @@ function entryRow(entry) {
     const words = el("div", "words");
     words.addEventListener("click", () => { if (!String(getSelection())) openEditor(entry); });
     let at = 0;
-    for (const { from, to, spot } of spotsIn(entry)) {
-      const link = button("link", "", (e) => { e.stopPropagation(); openSpot(spot.id); });
-      link.textContent = entry.text.slice(from, to);
+    const urls = urlsIn(entry.text);
+    const spots = spotsIn(entry).filter((x) => urls.every((u) => x.to <= u.from || x.from >= u.to));
+    for (const { from, to, spot, url, name, movie, play } of [...urls, ...spots].sort((a, b) => a.from - b.from)) {
+      const link = url ? urlLink({ url, name, movie, play }) : button("link", "", (e) => { e.stopPropagation(); openSpot(spot.id); });
+      if (spot) link.textContent = entry.text.slice(from, to);
       words.append(entry.text.slice(at, from), link);
       at = to;
+      if (movie && entry.text[at] === "\n") at++; // 札はそれだけで1行になるので、あとの改行は要らない
     }
     words.append(entry.text.slice(at));
     if (late) words.append(sent);
@@ -285,7 +302,7 @@ function pastCard(big) {
   const main = list.find((e) => e.photos.includes(photo) && e.text) ?? list.find((e) => e.text);
   const card = button("past-card" + (big ? " big" : ""), "", () => select(day));
   const about = el("div");
-  about.append(el("small", "", `${title}・${big ? formatDate(day) : `日記${list.length}件`}`), el("p", "", main?.text ?? `写真${photoCount(list)}枚`));
+  about.append(el("small", "", `${title}・${big ? formatDate(day) : `日記${list.length}件`}`), el("p", "", main ? brief(main.text) : `写真${photoCount(list)}枚`));
   if (big && list.length > 1) about.append(el("small", "more", `ほか${list.length - 1}件を読む`));
   if (photo) card.append(thumbImage(photo));
   card.append(about);
@@ -658,7 +675,7 @@ async function openViewer(entry, index, run) {
     if (i === current) return;
     current = i;
     const e = entries.find((x) => x.id === run[i][0].id) ?? run[i][0];
-    $("viewer-text").textContent = e.text;
+    $("viewer-text").textContent = brief(e.text);
     showStar($("viewer-star"), e);
     $("viewer-go").textContent = `${formatDate(e.date)} ${timeOf(e)}`;
     $("viewer-go").onclick = () => { $("viewer").close(); goToEntry(e); };
@@ -1160,6 +1177,25 @@ $("edit-text").addEventListener("input", () => {
 });
 $("edit-add-photo").addEventListener("click", () => pickPhotos(editPhotos));
 
+// YouTube のURLだけを貼ったら、あとから探せるように、題名も入れる（iPhone は共有からURLしか渡せない）
+for (const box of [$("draft"), $("edit-text")]) {
+  let typing = false; // 変換の途中か。途中で文を差し替えると、打っている文字が壊れる
+  box.addEventListener("compositionstart", () => { typing = true; });
+  box.addEventListener("compositionend", () => { typing = false; });
+  box.addEventListener("paste", async (e) => {
+    const pasted = (e.clipboardData?.getData("text") ?? "").trim(), [found] = urlsIn(pasted);
+    if (!found?.movie || found.to - found.from !== pasted.length) return;
+    const title = await movieTitle(found.movie);
+    if (typing) await new Promise((done) => box.addEventListener("compositionend", () => setTimeout(done), { once: true }));
+    const at = box.value.indexOf(pasted);
+    if (!title || at < 0 || box.value.includes(title)) return; // 待つ間に、消したり送ったりした
+    const words = `${at && box.value[at - 1] !== "\n" ? "\n" : ""}「${title}」\n`, caret = [box.selectionStart, box.selectionEnd].map((x) => (x > at ? x + words.length : x));
+    box.value = box.value.slice(0, at) + words + box.value.slice(at);
+    box.setSelectionRange(...caret);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 $("edit-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (addingPhotos) return toast("写真を読み込んでいます。少し待ってください。");
@@ -1309,10 +1345,12 @@ function renderUnits() {
   const nTrips = renderTrips();
   const nSpots = renderSpots();
   // もう片方にだけ当たったときも気づけるように、件数を出す
+  $("tab-trips").parentElement.classList.toggle("counted", words.length > 0);
   $("tab-trips").textContent = words.length ? `まとめ ${nTrips}件` : "まとめ";
   $("tab-spots").textContent = words.length ? `スポット ${nSpots}件` : "スポット";
   if (words.length || !$("photos-panel").hidden) renderPhotos(); // 枚数が多いので、見えないときは並べない
   else $("tab-photos").textContent = "写真";
+  renderLinks();
   renderStars();
   renderFixes();
 }
@@ -2063,7 +2101,7 @@ $("spot-not").addEventListener("click", () => {
 
 $("sort-recent").addEventListener("click", () => { spotSort = "recent"; renderSpots(); });
 $("sort-count").addEventListener("click", () => { spotSort = "count"; renderSpots(); });
-const TABS = ["trips", "photos", "spots", "stars", "fixes"];
+const TABS = ["trips", "photos", "links", "spots", "stars", "fixes"];
 let tabNow = "trips", tabAt = {}; // いま開いているタブと、タブごとに見ていた位置
 for (const which of TABS) {
   $(`tab-${which}`).addEventListener("click", () => {
@@ -2075,6 +2113,7 @@ for (const which of TABS) {
       $(`tab-${w}`).setAttribute("aria-pressed", w === which);
     }
     if (which === "photos") renderPhotos();
+    if (which === "links") renderLinks();
     if (which === "stars") renderStars();
     // タブが上に止まっているときは、止まったまま前に見ていた所へ。まだ上にいるときは動かさない
     const query = $("unit-query"), stuck = query.offsetTop + query.offsetHeight - box.querySelector(".sheet-head").offsetHeight;
@@ -2084,7 +2123,7 @@ for (const which of TABS) {
 
 /* ---------- 同じ日を、年ごとに ---------- */
 
-const textsOf = (list) => list.map((e) => e.text).filter(Boolean);
+const textsOf = (list) => list.map((e) => brief(e.text)).filter(Boolean);
 
 /** 「今日と同じ日」。何年分かあるときは、年ごとの札を横に並べる */
 function yearStrip(days, word) {
@@ -2124,7 +2163,7 @@ function renderSameDay() {
     const face = faceOf(d);
     if (face) box.append(thumbImage(face));
     const texts = list.filter((e) => e.text).slice(0, 3);
-    box.append(...texts.map((e) => { const p = el("p"); p.append(el("small", "", timeOf(e)), el("span", "", e.text)); return p; }));
+    box.append(...texts.map((e) => { const p = el("p"); p.append(el("small", "", timeOf(e)), el("span", "", brief(e.text))); return p; }));
     const rest = list.length - texts.length;
     if (rest) box.append(el("small", "more", texts.length ? `ほか${rest}件` : amount(list)));
     return box;
@@ -2202,6 +2241,55 @@ function renderStars() {
     return [head, ...inside.map(entryRow)];
   }) : [el("p", "", words.length ? "当てはまるお気に入りはありません。" : "日記を押して「お気に入り」を押すと、ここに集まります。")]));
   wearLayout($("stars-panel"), layoutNow());
+}
+
+/* ---------- 共有した動画やページ ---------- */
+
+const LINK_STEP = 40;
+let linkSite = "", linkLimit = LINK_STEP; // 絞っているサイトの名前。"" ならすべて
+/** 日記に入れたURLを、新しい順に並べる。絵と題名を押すとそのページ、下の行を押すと日記が開く */
+function renderLinks() {
+  const words = unitWords();
+  const all = entries.flatMap((e) => urlsIn(e.text).map((u) => ({ e, u, site: u.known ? u.name : "その他" })));
+  const found = all.filter(({ e, u }) => !words.length || matches(`${u.name}\n${e.text}`, words)).sort((a, b) => inOrder(b.e, a.e));
+  $("tab-links").hidden = !all.length && $("links-panel").hidden; // 1つも無いときは、場所を取らない
+  $("tab-links").textContent = words.length ? `リンク ${found.length}件` : "リンク";
+  if ($("links-panel").hidden) return;
+  const sites = [...Map.groupBy(found, (x) => x.site)].sort(([a, x], [b, y]) => (a === "その他") - (b === "その他") || y.length - x.length);
+  if (!sites.some(([site]) => site === linkSite)) linkSite = "";
+  const list = found.filter((x) => !linkSite || x.site === linkSite);
+  const chips = el("div", "chips");
+  if (sites.length > 1) chips.append(...[["", found], ...sites].map(([site, inside]) => {
+    const b = button("", "", () => { linkSite = site; linkLimit = LINK_STEP; renderLinks(); });
+    b.append(site || "すべて", el("small", "", inside.length));
+    b.setAttribute("aria-pressed", site === linkSite);
+    return b;
+  }));
+  const left = $("links-panel").querySelector(".chips")?.scrollLeft ?? 0;
+  const nodes = [...Map.groupBy(list.slice(0, linkLimit), ({ e }) => e.date.slice(0, 7))].flatMap(([month, inside]) =>
+    [el("h3", "year", `${month.slice(0, 4)}年${Number(month.slice(5))}月`), ...inside.map(linkRow)]);
+  if (list.length > linkLimit) {
+    const more = button("text wide", "", () => { linkLimit += LINK_STEP; renderLinks(); });
+    more.textContent = `もっと前のリンク（あと${list.length - linkLimit}件）`;
+    nodes.push(more);
+  }
+  $("links-panel").replaceChildren(...(sites.length > 1 ? [chips] : []), ...(nodes.length ? nodes : [el("p", "none", words.length ? "当てはまるリンクはありません。" : "動画やページを共有した日記が、ここに集まります。")]));
+  chips.scrollLeft = left;
+}
+function linkRow({ e, u }) {
+  const { title, note } = aboutLink(e.text, u);
+  const row = el("div", "shared");
+  const go = Object.assign(el("a", "go"), { href: u.url, target: "_blank", rel: "noopener noreferrer", draggable: false });
+  const pic = el("span", u.play ? "pic play" : "pic"), say = el("span", "say");
+  const plain = () => { if (e.photos.length) pic.append(thumbImage(e.photos[0])); else pic.append(el("i", "", u.name)); }; // 絵の無いサイトは、日記に付けた写真か、サイトの名前
+  if (u.movie) movieImage(u.movie).then((src) => { pic.style.backgroundImage = `url(${src})`; }, plain);
+  else plain();
+  say.append(el("b", "", title), el("small", "", u.name));
+  go.append(pic, say);
+  const from = button("from", `${formatDate(e.date)}の日記を開く`, () => goToEntry(e));
+  from.append(el("small", "", dayText(e.date)), el("span", "", note || "日記を見る"));
+  row.append(go, from);
+  return row;
 }
 
 /* ---------- この日の写真（カレンダーなどに出す1枚） ---------- */
@@ -2316,7 +2404,7 @@ function memoryCard() {
   const pic = el("span", "pic"), when = el("span", "when");
   pic.append(thumbImage(e.photos[0]));
   when.append(el("small", "", `${d.getFullYear()}年`), el("b", "", `${d.getMonth() + 1}/${d.getDate()}`), el("small", "", `${WEEKDAYS[d.getDay()]}曜日`));
-  open.append(pic, when, el("p", "", e.text));
+  open.append(pic, when, el("p", "", brief(e.text)));
   box.append(el("h3", "", "思い出をひとつ"), next, open);
   return [box];
 }
@@ -2556,11 +2644,11 @@ function searchAgain() {
 /** 日記に出てくるスポットの県の見当を、日記ごとにつける。戻り値は (日記, スポット) => [{ pref, why }] */
 function prefGuesser() {
   const byDay = Map.groupBy(entries, (e) => e.date);
-  const near = (list) => (list ?? []).map((e) => ({ text: e.text, min: minutesOf({ date: e.date, time: timeOf(e) }) }));
+  const near = (list) => (list ?? []).map((e) => ({ text: ownWords(e.text), min: minutesOf({ date: e.date, time: timeOf(e) }) }));
   const days = new Map();
   const dayOf = (key) => { if (!days.has(key)) days.set(key, near(byDay.get(key))); return days.get(key); };
   return (e, spot) => spot.pref ? [{ pref: spot.pref, why: "自分で選んだ県", sure: true }] : guessPref({
-    name: spot.name, text: e.text, min: minutesOf({ date: e.date, time: timeOf(e) }), around: (n) => dayOf(n ? addDays(e.date, n) : e.date), title: tripsOn(e.date)[0]?.title,
+    name: spot.name, text: ownWords(e.text), min: minutesOf({ date: e.date, time: timeOf(e) }), around: (n) => dayOf(n ? addDays(e.date, n) : e.date), title: tripsOn(e.date)[0]?.title,
   });
 }
 
@@ -2597,7 +2685,7 @@ function inPref({ pref, short }, rest) {
   const tripsThere = trips.flatMap((trip) => {
     if (trip.title.includes(short) || !matches(trip.title, rest)) return [];
     const days = newest(entriesIn(trip));
-    const named = areasIn(trip.title), names = [...named, ...days.flatMap((e) => areasIn(e.text))];
+    const named = areasIn(trip.title), names = [...named, ...days.flatMap((e) => areasIn(ownWords(e.text)))];
     const there = names.filter((x) => x.pref === pref);
     if (!days.length || !there.length || there.length < names.length * 0.34) return [];
     return [{ trip, name: trip.title, why: `${named.some((x) => x.pref === pref) ? "名前" : "日記"}に「${there[0].name}」`, days }];
