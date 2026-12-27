@@ -130,3 +130,60 @@ export function pullToClose(viewer, track) {
   viewer.addEventListener("touchcancel", () => { if (pulling) settle(0, 0); from = null; });
   viewer.addEventListener("close", clear);
 }
+
+const STEP = 1.36; // 指の間がこの倍率だけ変わったら、次の大きさへ
+
+/**
+ * 一覧を2本指でつまむ・広げると、並べる大きさを1段ずつ変える（写真アプリの一覧と同じ）。
+ * list は指に合わせて少し伸び縮みする。next(向き, 位置) は1段変えて、変えられたら true を返す（位置が無いときは、変えられるかを答えるだけ）
+ */
+export function pinchSteps(box, list, { usable, next }) {
+  let gap = 0; // いまの大きさになったときの、指の間の長さ
+  let at = null;
+  const read = ({ touches: [a, b] }) => ({
+    gap: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+    at: { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 },
+  });
+  const hold = () => {
+    list.style.transition = list.style.transform = "";
+    const r = list.getBoundingClientRect();
+    list.style.transformOrigin = `${at.x - r.left}px ${at.y - r.top}px`;
+  };
+  const release = () => {
+    if (!gap) return;
+    gap = 0;
+    list.style.transition = "transform .2s ease-out";
+    list.style.transform = "";
+  };
+
+  box.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 2 || !usable()) return release();
+    ({ gap, at } = read(e));
+    hold();
+  }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (!gap || e.touches.length !== 2) return;
+    if (e.cancelable) e.preventDefault();
+    const now = read(e), ratio = now.gap / gap, way = ratio > 1 ? 1 : -1;
+    if ((ratio > STEP || ratio < 1 / STEP) && next(way, at)) {
+      gap = now.gap;
+      hold();
+      return;
+    }
+    list.style.transform = `scale(${ratio ** (next(way) ? 0.5 : 0.15)})`; // これ以上変えられない向きは、少しだけ動く
+  }, { passive: false });
+  for (const type of ["touchend", "touchcancel"]) box.addEventListener(type, release);
+
+  // パソコンのトラックパッドでは、つまむ操作が ctrl つきの wheel で届く
+  let sum = 0, rest = 0;
+  box.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey || !usable()) return;
+    e.preventDefault();
+    if (e.timeStamp < rest) return;
+    sum += e.deltaY;
+    if (Math.abs(sum) < 30) return;
+    next(sum > 0 ? -1 : 1, { x: e.clientX, y: e.clientY });
+    sum = 0;
+    rest = e.timeStamp + 400;
+  }, { passive: false });
+}

@@ -7,7 +7,7 @@ import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./sto
 import { guard, keepKeyboard } from "./rescue.js";
 import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
-import { photoZoom, pullToClose } from "./zoom.js";
+import { photoZoom, pullToClose, pinchSteps } from "./zoom.js";
 import { onHold } from "./hold.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
@@ -1136,28 +1136,106 @@ function renderTrips() {
     .map((t) => ({ t, found: words.length ? searchUnit([t.title], entriesIn(t), words) : undefined }))
     .filter((x) => x.found !== null)
     .sort((a, b) => namedFirst(a, b) || b.t.start.localeCompare(a.t.start));
-  let year;
-  const inYear = Map.groupBy(list.slice(1), (x) => x.t.start.slice(0, 4));
-  $("trip-list").replaceChildren(...(list.length ? list.flatMap(({ t, found }, i) => {
+  const card = ({ t, found }, shape) => {
     const inside = entriesIn(t);
     const now = t.start <= todayKey() && todayKey() <= t.end;
     const cover = coverOf(t, inside);
-    const row = button("album" + (i === 0 || found ? " first" : inYear.get(t.start.slice(0, 4)).length % 2 && inYear.get(t.start.slice(0, 4)).at(-1).t === t ? " across" : "") + (cover ? "" : " plain-cover"), "", () => { openTrip(t.id); showHits($("trip-days"), words); });
-    if (cover) row.append(thumbImage(cover));
+    const row = button(["album", shape, !cover && "plain-cover", now && "going"].filter(Boolean).join(" "), "", () => { openTrip(t.id); showHits($("trip-days"), words); });
+    if (cover) row.append(thumbImage(cover)); else row.dataset.initial = [...t.title].slice(0, 2).join("");
     const about = el("div");
     if (now) about.append(el("small", "now", `いま${dayNumber(t.start, todayKey())}日目`));
     const short = (k) => `${fromKey(k).getMonth() + 1}/${fromKey(k).getDate()}`;
-    about.append(el("strong", "", t.title), el("small", "", `${short(t.start)}〜${short(t.end)}・${dayNumber(t.start, t.end)}日間`), el("small", "", amount(inside)));
+    const when = el("small", "when", [...new Set([t.start, t.end])].map(short).join("〜"));
+    when.append(el("span", "length", `・${dayNumber(t.start, t.end)}日間`));
+    about.append(el("strong", "", t.title), when, el("small", "amount", amount(inside)));
     if (found?.hits.length) about.append(hitNote(found));
     row.append(about);
+    row.title = t.title;
     row.setAttribute("aria-label", `${t.title} ${rangeText(t)} ${amount(inside)}`);
-    const y = t.start.slice(0, 4);
-    const head = !words.length && y !== year ? [el("h3", "year", `${y}年`)] : [];
-    year = y;
-    return [...head, row];
+    return row;
+  };
+  // 探しているときは、年で分けずに当たった順で1列に並べる
+  const groups = words.length ? [["", list]] : [...Map.groupBy(list, ({ t }) => t.start.slice(0, 4))];
+  $("trip-list").replaceChildren(...(list.length ? groups.map(([year, items], g) => {
+    const group = el("section", "trip-year");
+    if (year) {
+      const head = el("h3", "year");
+      const b = button("", "", () => tripSize === "years" ? sizeTrips(tripNear, head) : sizeTrips("years", head));
+      b.append(`${year}年`, el("small", "", `${items.length}件`));
+      head.append(b);
+      group.append(head);
+    }
+    const albums = el("div", "albums");
+    // いちばん新しいものは大きく。残りは2つずつ並べ、1つ余ったら横長にする
+    const lead = g === 0 ? 1 : 0, odd = (items.length - lead) % 2;
+    albums.append(...items.map((x, i) => card(x, x.found || i < lead ? "first" : odd && i === items.length - 1 ? "across" : "")));
+    group.append(albums);
+    return group;
   }) : [el("p", "", words.length ? "当てはまるまとめはありません。" : "旅行や行事に名前を付けて、その間の日記をまとめて読めます。左上の「＋ まとめ」から作れます。")]));
+  wearTripSize();
   return list.length;
 }
+
+/* まとめの並べ方。2本指でつまむと小さくなり、何年分も見渡せる。広げると元に戻る */
+const TRIP_SIZES = { years: "年ごと", small: "小さく", large: "大きく" }; // 小さい順
+const SIZE_KEY = "nikki-trip-size";
+let tripSize = setting(SIZE_KEY, "large");
+if (!Object.hasOwn(TRIP_SIZES, tripSize)) tripSize = "large";
+let tripNear = tripSize === "years" ? "large" : tripSize; // 「年ごと」から戻るときの大きさ
+
+function wearTripSize() {
+  const searching = unitWords().length > 0;
+  $("trip-list").className = searching ? "large" : tripSize;
+  $("trip-sizes").hidden = searching || trips.length < 4; // 少ないうちは、切り替えるほどではない
+  for (const b of $("trip-sizes").children) b.setAttribute("aria-pressed", b.dataset.is === tripSize);
+}
+
+/** 並べ方を変える。at が見出しならその年を上へ、{ x, y } ならその下にあるまとめを同じ高さに保つ */
+function sizeTrips(size, at) {
+  if (size === tripSize) return;
+  const box = $("trips"), list = $("trip-list");
+  const tiles = [...list.querySelectorAll(".album")], heads = [...list.querySelectorAll(".year")];
+  const before = new Map([...tiles, ...heads].map((n) => [n, n.getBoundingClientRect()])); // 動いている途中なら、いま見えている所から
+  const far = (r) => Math.hypot(Math.max(r.left - at.x, 0, at.x - r.right), Math.max(r.top - at.y, 0, at.y - r.bottom));
+  const isHead = at instanceof Element;
+  const anchor = isHead ? at : tiles.reduce((a, b) => (far(before.get(b)) < far(before.get(a)) ? b : a));
+  const middle = (r) => r.top + r.height / 2;
+
+  tripSize = size;
+  if (size !== "years") tripNear = size;
+  keepSetting(SIZE_KEY, size);
+  list.style.transform = "";
+  for (const n of before.keys()) n.getAnimations().forEach((a) => a.cancel());
+  wearTripSize();
+  const now = anchor.getBoundingClientRect();
+  box.scrollTop += isHead ? now.top - box.querySelector(".tabs-bar").getBoundingClientRect().bottom - 4 : middle(now) - middle(before.get(anchor));
+
+  // 1つずつ、前の場所から新しい場所へ動かす。どれがどこへ行ったか、目で追えるように
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const seen = (r) => r.bottom > 0 && r.top < innerHeight;
+  const moves = [...before].map(([n, from]) => [n, from, n.getBoundingClientRect()]).filter(([, from, to]) => seen(from) || seen(to));
+  const timing = { duration: 280, easing: "cubic-bezier(.2, .8, .2, 1)" };
+  for (const [n, from, to] of moves) {
+    const scale = n.matches(".album") ? ` scale(${from.width / to.width}, ${from.height / to.height})` : "";
+    n.animate([{ transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)${scale}` }, { transformOrigin: "0 0", transform: "none" }], timing);
+    n.querySelector("div")?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], timing);
+  }
+}
+
+$("trip-sizes").append(...Object.entries(TRIP_SIZES).map(([is, label]) => {
+  const b = button("", "", () => sizeTrips(is, { x: innerWidth / 2, y: innerHeight / 2 }));
+  b.dataset.is = is;
+  b.textContent = label;
+  return b;
+}));
+pinchSteps($("trips"), $("trip-list"), {
+  usable: () => !$("trips-panel").hidden && !unitWords().length && trips.length > 1,
+  next(way, at) {
+    const size = Object.keys(TRIP_SIZES)[Object.keys(TRIP_SIZES).indexOf(tripSize) + way];
+    if (at && size) sizeTrips(size, at);
+    return !!size;
+  },
+});
 
 /* すべての写真。月ごとに並べ、押すとその日記といっしょに見られる */
 const PHOTO_STEP = 150; // 一度に並べる枚数の目安（月の途中では切らない）。続きは「もっと前の写真」で足す
