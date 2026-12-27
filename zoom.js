@@ -67,3 +67,66 @@ export function photoZoom(track) {
   addEventListener("resize", reset);
   return reset;
 }
+
+const TURN = 10;    // これだけ動いたら、縦か横かを決める（px）
+const FAR = 110;    // ここまで下げて離したら閉じる（px）
+const FAST = 0.35;  // すばやく払ったときは、短くても閉じる（px/ミリ秒）
+const SETTLE = 200; // 閉じる・戻る動きの長さ（ミリ秒）
+
+/** 下へ払って閉じる。写真は指についてきて、後ろの画面が透けて見える。拡大しているときは働かない */
+export function pullToClose(viewer, track) {
+  let from = null;     // 触り始めた所
+  let pulling = false; // 下へ引いている途中か
+  let trail = [];      // 直前の動き（離したときの速さを測る）
+  let timer = 0;
+
+  const draw = (x, y) => {
+    const pull = y > 0 ? Math.min(1, y / track.clientHeight) : 0; // 閉じたあとは高さが 0 なので、割らない
+    track.style.transform = y || x ? `translate(${x}px, ${y}px) scale(${1 - pull * 0.35})` : "";
+    viewer.style.setProperty("--pull", pull);
+  };
+  const clear = () => {
+    clearTimeout(timer);
+    from = null;
+    pulling = false;
+    viewer.classList.remove("settling");
+    draw(0, 0);
+  };
+  const settle = (x, y, then) => {
+    from = null;
+    pulling = false;
+    viewer.classList.add("settling");
+    draw(x, y);
+    timer = setTimeout(() => { then?.(); clear(); }, SETTLE);
+  };
+
+  viewer.addEventListener("touchstart", (e) => {
+    if (viewer.classList.contains("settling")) return;
+    if (e.touches.length > 1 || track.classList.contains("zoomed")) return clear(); // 2本指は拡大
+    from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    trail = [];
+  }, { passive: true });
+  viewer.addEventListener("touchmove", (e) => {
+    if (!from || e.touches.length > 1) return;
+    const x = e.touches[0].clientX - from.x, y = e.touches[0].clientY - from.y;
+    if (!pulling) {
+      if (Math.hypot(x, y) < TURN) return;
+      if (y < Math.abs(x) * 1.2) { from = null; return; } // 横へめくる、または上への動き
+      pulling = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    trail = [...trail.filter((p) => e.timeStamp - p.t < 100), { t: e.timeStamp, y }];
+    draw(x, Math.max(0, y));
+  }, { passive: false });
+  viewer.addEventListener("touchend", (e) => {
+    if (!pulling) { from = null; return; }
+    const x = e.changedTouches[0].clientX - from.x, y = e.changedTouches[0].clientY - from.y;
+    const first = trail[0];
+    const speed = first && e.timeStamp > first.t ? (y - first.y) / (e.timeStamp - first.t) : 0;
+    // 引いてから上へ戻したときは、やめたとみなす
+    if (speed > -0.1 && (y > FAR || (speed > FAST && y > 30))) settle(x, track.clientHeight, () => viewer.close());
+    else settle(0, 0);
+  });
+  viewer.addEventListener("touchcancel", () => { if (pulling) settle(0, 0); from = null; });
+  viewer.addEventListener("close", clear);
+}

@@ -295,7 +295,11 @@ mark { background: var(--sun); color: var(--sun-ink); border-radius: 3px; }
 #edit-photos { padding: 0; }
 
 /* 写真を大きく見る */
-#viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border-radius: 0; background: #16140f; overflow: hidden; }
+#viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border-radius: 0; background: rgb(22 20 15 / calc(1 - var(--pull, 0) * 1.6)); overflow: hidden; }
+#viewer, #viewer * { touch-action: pan-x; } /* 縦の動きは、下へ払って閉じるのに使う（zoom.js） */
+#viewer::backdrop { background: none; }
+#viewer > :not(#viewer-track) { opacity: calc(1 - var(--pull, 0) * 5); }
+#viewer.settling, #viewer.settling > * { transition: transform .2s ease-out, background-color .2s ease-out, opacity .2s ease-out; }
 #viewer-track { height: 100%; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; outline: none; }
 #viewer-track.zoomed { overflow: hidden; scroll-snap-type: none; }
 #viewer-track img { transform-origin: 0 0; flex: 0 0 100%; width: 100%; height: 100%; object-fit: contain; scroll-snap-align: center; scroll-snap-stop: always; }
@@ -574,13 +578,23 @@ mark { padding: 1px 0; }
 #trip.on-cover #trip-title { visibility: hidden; }
 #trip.on-cover #trip-edit { color: #fff; }
 #trip:not(.finding) #trip-query { display: none; }
+#trip-cover-pick { position: absolute; right: 6px; bottom: -1px; min-width: 44px; min-height: 48px; padding: 0 8px; display: grid; place-items: center; color: #fff; }
+#trip-cover-pick[hidden] { display: none; }
+#trip-cover-pick span { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 8px; border-radius: 15px; background: rgb(20 14 6 / .58); font-size: 14px; }
+#trip-cover-pick svg { width: 19px; height: 19px; }
 #trip.finding #trip-cover { display: none; }
+
+/* 表紙を選ぶ */
+#cover-list { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+#cover-list button { position: relative; }
+#cover-list [aria-pressed=true]::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 4px var(--sun); }
+#cover-list [aria-pressed=true]::before { content: ""; position: absolute; z-index: 1; right: 8px; bottom: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--sun) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2346350f' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.500 12.500l3.800 3.800 7.200-8'/%3E%3C/svg%3E"); }
 #trip-query { margin: 8px 0 4px; }
 #trip-nav { padding: 10px 14px; gap: 6px; box-shadow: 0 1px 0 var(--line); }
 #trip-nav button { background: var(--fill); min-height: 48px; }
 #trip-days .trip-day { background: none; box-shadow: none; padding: 10px 2px 8px; margin: 14px 0 4px; }
 #trip-days .trip-day:first-child { margin-top: 4px; }
-.trip-day b { font-size: 20px; }
+.trip-day b { flex: none; font-size: 20px; }
 .trip-day::after { content: "›"; margin-left: auto; color: var(--sub); font-size: 18px; }
 
 /* スポット */
