@@ -69,7 +69,8 @@ export async function putAll(groups, gone = []) {
       if (tracked) note(tx, "entries", x.id, Math.max(Date.now(), x.updatedAt + 1), true);
     }
   });
-  if (tracked) changed();
+  // 写真だけのときは知らせない。古い写真を次々に受け取っている間、日記を送るのがずっと先のばしになるため
+  if (tracked && (gone.length || Object.keys(groups).some((s) => ITEM_STORES.includes(s)))) changed();
 }
 export const put = (store, item) => putAll({ [store]: [item] });
 

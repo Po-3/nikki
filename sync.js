@@ -338,6 +338,7 @@ const flag = (id) => "up:" + id; // クラウドにあると分かっている�
 const cloudName = (id) => box.hideId(keys, "photo:" + id);
 let photosBusy = false;
 let photosAgain = false;
+let photosFresh = false; // やりとりの途中で、書いたばかりの日記の写真が増えたかもしれない
 let checkSize = true; // 使っている量が変わったので、上限を超えていないか確かめる
 export const sizeChanged = () => { checkSize = true; };
 
@@ -473,6 +474,7 @@ async function copyToDrive() {
   if (!read(MOVE_KEY) || !(await driveReady())) return;
   const [old, there] = [await oldFiles(), await drive.all(true)];
   const jobs = [...old].filter(([name, size]) => there.get(name)?.size !== size).map(([name]) => name);
+  const taken = new Set();
   let left = jobs.length, failed = null;
   set({ moveLeft: left });
   await inThrees(jobs, async (name) => {
@@ -485,6 +487,10 @@ async function copyToDrive() {
       return isNetwork(e) ? false : undefined;
     }
     set({ moveLeft: --left });
+  }, async () => {
+    const on = () => state.phase === "on";
+    if (!on()) return false;
+    try { await sendFresh(taken, on); } catch (e) { failed ??= e; if (isNetwork(e)) return false; }
   });
   if (failed) throw failed;
   if (state.phase === "on") write(MOVE_KEY, null);
@@ -541,14 +547,40 @@ const ROOM = 0.9; // 1枚入れるたびに外すことにならないよう、�
 
 const usedPhotos = async () => new Set((await db.getAll("entries")).sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos.map((p) => p.id)));
 
-async function inThrees(jobs, work) {
-  const worker = async () => { while (jobs.length) if (await work(jobs.shift()) === false) return; };
+/** 3つずつ並べて進める。before は、1つ始める前に毎回することで、false を返すとそこでやめる */
+async function inThrees(jobs, work, before) {
+  const worker = async () => {
+    while (jobs.length) {
+      if (await before?.() === false || !jobs.length) return;
+      if (await work(jobs.shift()) === false) return;
+    }
+  };
   await Promise.all([worker(), worker(), worker()]);
 }
 
+const justAdded = (id) => Date.now() - parseInt(id, 10) < 86400000; // 写真の id は、入れた時刻で始まる
+const newestFirst = (a, b) => parseInt(b, 10) - parseInt(a, 10);
+
+/** 古い写真を何百枚もやりとりしている途中でも、書いたばかりの日記の写真は、待たせずに送る。
+    taken は、もう手を付けた写真。on は、まだ続けてよいか */
+async function sendFresh(taken, on) {
+  if (!photosFresh) return;
+  photosFresh = false;
+  const [used, local, marks] = await Promise.all([usedPhotos(), db.getKeys("photos"), db.getKeys("sync")]);
+  const up = new Set(marks);
+  for (const id of local.filter((id) => used.has(id) && justAdded(id) && !up.has(flag(id))).sort(newestFirst)) {
+    if (!on()) return;
+    if (taken.has(id)) continue;
+    taken.add(id);
+    await sendPhoto(id);
+    set({}); // 「送信待ち」の印を消す
+  }
+}
+
 async function syncPhotos() {
-  if (photosBusy) { photosAgain = true; return; }
+  if (photosBusy) { photosAgain = photosFresh = true; return; }
   photosBusy = true;
+  let done = false;
   try {
     await navigator.locks.request("nikki-photos", async () => {
       do {
@@ -557,7 +589,11 @@ async function syncPhotos() {
         const [used, local, marks] = await Promise.all([usedPhotos(), db.getKeys("photos"), db.getKeys("sync")]);
         const have = new Set(local);
         const up = new Set(marks.filter((k) => k.startsWith("up:")).map((k) => k.slice(3)));
-        const jobs = [...used].filter((id) => !have.has(id) || !up.has(id));
+        // 書いたばかりの日記の写真を先に送る。残りは、新しい日記の写真から
+        const rest = [...used].filter((id) => !have.has(id) || !up.has(id));
+        const first = rest.filter((id) => have.has(id) && justAdded(id)).sort(newestFirst);
+        const jobs = [...new Set([...first, ...rest])];
+        const taken = new Set();
         let left = jobs.length, missing = 0;
         set({ photosLeft: left });
         if (left) { checkSize = true; drive.recheck(); } // 別の端末がドライブにつないだかもしれない
@@ -565,6 +601,8 @@ async function syncPhotos() {
         let failed = null;
         await inThrees(jobs, async (id) => {
           if (state.phase !== "on" || keyId !== forKey) return false;
+          if (taken.has(id)) return set({ photosLeft: --left }); // 順番が来る前に、もう送った
+          taken.add(id);
           try {
             if (have.has(id)) { if (!(await sendPhoto(id))) missing++; }
             else {
@@ -579,6 +617,10 @@ async function syncPhotos() {
             return; // この1枚だけの問題なら、ほかの写真は続ける。失敗した分は、あとでやり直す
           }
           set({ photosLeft: --left });
+        }, async () => {
+          const on = () => state.phase === "on" && keyId === forKey;
+          if (!on()) return false;
+          try { await sendFresh(taken, on); } catch (e) { failed ??= e; if (isNetwork(e)) return false; }
         });
         if (failed) throw failed;
         if (state.phase !== "on" || keyId !== forKey) return;
@@ -595,6 +637,7 @@ async function syncPhotos() {
       await copyToDrive();
       if (checkSize) { checkSize = false; await trim(); }
     });
+    done = true;
   } catch (e) {
     console.error(e);
     checkSize = true;
@@ -602,6 +645,7 @@ async function syncPhotos() {
   } finally {
     photosBusy = false;
   }
+  if (done && photosAgain && state.phase === "on") syncPhotos(); // ドライブへ写している間などに増えた分
 }
 
 /** クラウドを消すと取り寄せられなくなるので、その前に、無い写真と外してある大きい版を全部この端末へ戻す */
