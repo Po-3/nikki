@@ -243,7 +243,8 @@ dialog.tall { padding-bottom: 0; }
 /* 検索 */
 .query { flex: 1; min-width: 0; height: 44px; border: 0; border-radius: 22px; background: var(--fill); padding: 0 16px; font-size: 17px; -webkit-appearance: none; appearance: none; }
 #search-count { font-size: 13px; color: var(--sub); padding: 10px 6px; min-height: 38px; }
-#results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* 画面の端まで広げておく。中の見出しが端まで届いても、横へ動かない */
+#results { flex: 1; min-height: 0; margin: 0 -14px; padding: 0 14px; overflow: hidden auto; overscroll-behavior: contain; }
 .result { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 6px; border-top: 1px solid var(--line); }
 .result div { flex: 1; min-width: 0; }
 .result small { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--sub); margin-bottom: 4px; }
