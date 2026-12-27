@@ -9,7 +9,7 @@ import { toWords, matches, hitRanges } from "./search.js";
 import { setIndex, findAuto, findByName, spotsIn, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { photoZoom } from "./zoom.js";
 import { makeZip, readZip } from "./zip.js";
-import { WEEKDAYS, toKey, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
+import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
 
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = "nikki-draft";
@@ -127,6 +127,14 @@ function timeOf(e) {
 /** 文の先頭の時刻と違う時刻を選んだら、選んだほうを使う印を付ける */
 const chosenTime = (time, text) => { const written = leadingTime(text); return { time, ...(written && written !== time && { timeSet: true }) }; };
 
+/** あとから書き足した日記の、実際に送った日時「12/27 17:20」。記録した時刻とほとんど同じ（30分未満）なら空 */
+function sentLate(e) {
+  if (!e.createdAt || Math.abs(e.createdAt - new Date(`${e.date}T${timeOf(e)}`)) < 30 * 60000) return "";
+  const d = new Date(e.createdAt);
+  const year = d.getFullYear() === fromKey(e.date).getFullYear() ? "" : `${d.getFullYear()}/`;
+  return `${year}${d.getMonth() + 1}/${d.getDate()} ${toTime(d)}`;
+}
+
 const inOrder = (a, b) => a.date.localeCompare(b.date) || timeOf(a).localeCompare(timeOf(b)) || a.createdAt - b.createdAt;
 
 function tripChip(trip) {
@@ -151,6 +159,9 @@ function entryRow(entry) {
   const time = button("time", `${timeOf(entry)} を直す`, () => openEditor(entry));
   time.textContent = timeOf(entry);
   const body = el("div", "body");
+  const late = sentLate(entry);
+  const sent = el("small", "sent", `（${late}）`);
+  sent.title = "実際に送信した日時";
   if (entry.text) {
     // 中にスポットのリンクが入るので、ここ自体はボタンにしない（キーボードでは時刻のボタンから直せる）
     const words = el("div", "words");
@@ -163,6 +174,7 @@ function entryRow(entry) {
       at = to;
     }
     words.append(entry.text.slice(at));
+    if (late) words.append(sent);
     body.append(words);
   }
   if (entry.photos.length) {
@@ -176,6 +188,7 @@ function entryRow(entry) {
     }));
     body.append(grid);
   }
+  if (late && !entry.text) body.append(sent);
   row.append(time, body);
   markUnsent(row);
   return row;
@@ -689,6 +702,7 @@ function openEditor(entry) {
   editing = entry;
   $("edit-date").value = entry.date;
   $("edit-time").value = timeOf(entry);
+  $("edit-sent").textContent = `${formatDate(toKey(new Date(entry.createdAt)))} ${toTime(new Date(entry.createdAt))} に送信`;
   editWritten = leadingTime(entry.text);
   $("edit-text").value = entry.text;
   editPhotos.set(entry.photos);

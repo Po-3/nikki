@@ -12,10 +12,9 @@ export const fromKey = (key) => {
 
 export const todayKey = () => toKey(new Date());
 
-export const nowTime = () => {
-  const d = new Date();
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+export const toTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+export const nowTime = () => toTime(new Date());
 
 export const addDays = (key, n) => {
   const d = fromKey(key);
