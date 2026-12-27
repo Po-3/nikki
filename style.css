@@ -170,7 +170,7 @@ header { background: var(--card); padding-top: env(safe-area-inset-top); }
 #trip-nav:empty { display: none; }
 #trip-nav button { flex: 1 0 76px; max-width: 140px; min-height: 48px; border-radius: 12px; background: var(--fill); font-size: 14px; line-height: 1.35; }
 #trip-nav button { position: relative; }
-#trip-nav .hits { position: absolute; top: -5px; right: -3px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--gold-ink); color: #fff; box-shadow: 0 0 0 2px var(--card); font-weight: 600; font-size: 13px; line-height: 22px; font-style: normal; font-variant-numeric: tabular-nums; }
+#trip-nav .hits { position: absolute; top: -5px; right: -3px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--gold-ink); color: var(--card); box-shadow: 0 0 0 2px var(--card); font-weight: 600; font-size: 13px; line-height: 22px; font-style: normal; font-variant-numeric: tabular-nums; }
 #trip-nav button:disabled { opacity: .45; cursor: default; }
 #trip-nav small { display: block; font-size: 12px; color: var(--sub); }
 #trip-nav .none { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--sub); }
@@ -256,7 +256,7 @@ dialog.tall { padding-bottom: 0; }
 .result img { flex: none; width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: var(--hole); }
 mark { background: var(--sun); color: var(--sun-ink); border-radius: 3px; }
 .entry.found .words, .entry.found .time { animation: found 1.8s ease-out; }
-@keyframes found { from, 40% { background: var(--sun); } }
+@keyframes found { from, 40% { background: var(--flash, var(--sun)); } }
 
 /* 入力 */
 #composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; background: var(--card); padding: 8px var(--pad) calc(8px + env(safe-area-inset-bottom)) 6px; }
@@ -379,11 +379,11 @@ dialog > .to-top button { right: 0; bottom: calc(14px + env(safe-area-inset-bott
 #pick:popover-open { display: flex; align-items: center; gap: 12px; }
 #pick img { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: 8px; }
 #pick p { flex: 1; margin: 0; }
-#pick button { min-height: 44px; flex: none; color: var(--sun); }
+#pick button { min-height: 44px; flex: none; color: var(--bar-act, var(--sun)); }
 #toast { position: fixed; inset: auto 0 calc(84px + var(--kb) + env(safe-area-inset-bottom)); margin: 0 auto; width: max-content; max-width: calc(100% - 28px); border: 0; border-radius: 12px; background: var(--bar); color: #fff; padding: 0 16px; font-size: 14px; line-height: 1.5; }
 #toast:popover-open { display: flex; align-items: center; gap: 14px; }
 #toast span { padding: 12px 0; }
-#toast button { min-height: 44px; flex: none; color: var(--sun); }
+#toast button { min-height: 44px; flex: none; color: var(--bar-act, var(--sun)); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
@@ -443,6 +443,7 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 .day.face b img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; border-radius: inherit; filter: brightness(.84); }
 .day.face b { position: relative; z-index: 0; isolation: isolate; }
 .day.face i { display: none; }
+.month-view .day.face.on { z-index: 1; } /* 輪の端が、となりの日の帯に隠れないように */
 .month-view .day.face.on b { box-shadow: 0 0 0 2.5px var(--card), 0 0 0 5px var(--sun); overflow: visible; }
 
 /* 日記 */

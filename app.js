@@ -310,9 +310,14 @@ const PREVIEW = 3;                                          // カレンダー�
 let layout = setting("nikki-layout", "standard");
 if (!Object.hasOwn(LAYOUTS, layout)) layout = "standard";
 let newestFirst = setting("nikki-order", "old") === "new";
+/* 着せ替え。色と形は skins.css。「にっき」のほかは、並べ方も着せ替えに合わせて決まる */
+const SKINS = { nikki: "にっき", line: "LINE風", x: "X風", insta: "Instagram風", notion: "Notion風", discord: "Discord風", memo: "昔のiPhoneメモ風", duo: "Duolingo風", mixi: "昔のmixi風" };
+let skin = setting("nikki-skin", "nikki");
+if (!Object.hasOwn(SKINS, skin)) skin = "nikki";
+const layoutNow = () => skin === "nikki" ? layout : "skin";
 
 function wearLayout(box, name) {
-  for (const n of Object.keys(LAYOUTS)) box.classList.toggle(`lay-${n}`, n === name);
+  for (const n of [...Object.keys(LAYOUTS), "skin"]) box.classList.toggle(`lay-${n}`, n === name);
 }
 
 /** 1日分。日付の見出しはレイアウトごとに形が違う */
@@ -325,7 +330,7 @@ function dayBlock(name, key, rows) {
     const today = key === todayKey();
     const weekday = WEEKDAYS[d.getDay()];
     const head = el("div", "day-head");
-    if (name === "chat") head.append(el("b", "", (today ? "今日・" : "") + formatDate(key)));
+    if (name === "chat" || name === "skin") head.append(el("b", "", (today ? "今日・" : "") + formatDate(key)));
     if (name === "card") head.append(el("b", "", d.getDate()), `${weekday}曜`);
     if (name === "heading") {
       const words = el("div");
@@ -364,7 +369,7 @@ function renderTimeline(addedId) {
     const added = list.find((e) => e.id === addedId);
     if (added && !shown.includes(added)) shown.splice(-1, 1, added);
   }
-  const block = dayBlock(layout, selected, shown.map((e) => {
+  const block = dayBlock(layoutNow(), selected, shown.map((e) => {
     const row = entryRow(e);
     row.classList.toggle("new", e.id === addedId);
     // カレンダーの下では文を2行で切るので、枠の中の写真は下に出す
@@ -1988,11 +1993,13 @@ for (const id of ["timeline", "results", "trips", "trip", "spot"]) {
 /* ---------- 見た目 ---------- */
 
 function applyLayout() {
-  for (const id of ["timeline", "trip-days", "spot-days"]) wearLayout($(id), layout);
+  for (const id of ["timeline", "trip-days", "spot-days"]) wearLayout($(id), layoutNow());
+  $("layouts").hidden = $("layouts-title").hidden = skin !== "nikki";
+  for (const b of $("skins").children) b.setAttribute("aria-pressed", b.dataset.is === skin);
   for (const b of $("layouts").querySelectorAll(".layout > button")) b.setAttribute("aria-pressed", b.dataset.layout === layout);
   $("order-old").setAttribute("aria-pressed", !newestFirst);
   $("order-new").setAttribute("aria-pressed", newestFirst);
-  $("look-brief").textContent = `${LAYOUTS[layout]}・${newestFirst ? "新しい順に" : "朝から順に"}`;
+  $("look-brief").textContent = `${skin === "nikki" ? LAYOUTS[layout] : SKINS[skin]}・${newestFirst ? "新しい順に" : "朝から順に"}`;
   renderTimeline();
 }
 
@@ -2009,6 +2016,14 @@ $("layouts").append(...Object.entries(LAYOUTS).map(([name, label]) => {
   card.append(sample, choose);
   return card;
 }));
+$("skins").append(...Object.entries(SKINS).map(([is, label]) => {
+  const b = button("", "", () => { skin = is; keepSetting("nikki-skin", is); wear(); applyLayout(); });
+  b.dataset.is = is;
+  const mini = el("span", "mini");
+  mini.append(el("i"), el("i"), el("i"), el("i"));
+  b.append(mini, el("span", "", label));
+  return b;
+}));
 for (const which of ["old", "new"]) {
   $(`order-${which}`).addEventListener("click", () => { newestFirst = which === "new"; keepSetting("nikki-order", which); applyLayout(); });
 }
@@ -2021,7 +2036,9 @@ function wear() {
   const dark = theme === "dark" || (theme === "auto" && night.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.documentElement.dataset.size = size;
-  document.querySelector("meta[name=theme-color]").content = dark ? "#25211d" : "#ffffff";
+  document.documentElement.dataset.skin = skin;
+  document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.querySelector("header")).backgroundColor;
+  keepSetting("nikki-bar", document.querySelector("meta[name=theme-color]").content); // 次に開いたとき、最初の表示から同じ色にする
   for (const [box, now] of [["themes", theme], ["sizes", size]]) for (const b of $(box).children) b.setAttribute("aria-pressed", b.dataset.is === now);
 }
 for (const [box, key, list] of [["themes", "nikki-theme", THEMES], ["sizes", "nikki-size", SIZES]]) {

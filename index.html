@@ -13,15 +13,17 @@
 <link rel="icon" type="image/png" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./skins.css">
 <script src="./version.js"></script>
 <script>
-  // 選んだ明るさと文字の大きさを、最初の表示から使う（app.js を待つと、暗い画面でも一瞬白く光る）
+  // 選んだ着せ替え・明るさ・文字の大きさを、最初の表示から使う（app.js を待つと、暗い画面でも一瞬白く光る）
   (() => {
     const setting = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
     const theme = setting("nikki-theme") ?? "auto";
     const dark = theme === "dark" || (theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-    Object.assign(document.documentElement.dataset, { theme: dark ? "dark" : "light", size: setting("nikki-size") ?? "normal" });
-    if (dark) document.querySelector("meta[name=theme-color]").content = "#25211d";
+    Object.assign(document.documentElement.dataset, { theme: dark ? "dark" : "light", size: setting("nikki-size") ?? "normal", skin: setting("nikki-skin") ?? "nikki" });
+    const bar = (setting("nikki-skin") ?? "nikki") !== "nikki" && setting("nikki-bar"); // 着せ替えているときは、前に開いたときの上の色
+    if (bar || dark) document.querySelector("meta[name=theme-color]").content = bar || "#25211d";
   })();
 </script>
 <script type="module" src="./app.js"></script>
@@ -182,11 +184,13 @@
     <h2 id="look-title">見た目</h2>
     <span class="icon"></span>
   </div>
+  <h3>着せ替え</h3>
+  <div id="skins"></div>
   <h3>明るさ</h3>
   <div id="themes" class="tabs"></div>
   <h3>日記の文字の大きさ</h3>
   <div id="sizes" class="tabs"></div>
-  <h3>レイアウト</h3>
+  <h3 id="layouts-title">レイアウト</h3>
   <div id="layouts"></div>
   <h3>並び順</h3>
   <div class="tabs">

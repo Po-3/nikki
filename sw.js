@@ -7,6 +7,7 @@ const CACHE = PREFIX + self.APP_VERSION;
 const ASSETS = [
   "./",
   "./style.css",
+  "./skins.css",
   "./version.js",
   "./app.js",
   "./db.js",
