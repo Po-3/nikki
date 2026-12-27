@@ -341,12 +341,12 @@
   .pager { margin-left: 62px; }
   :is(#draft, #draft-more) { border-radius: 9px; background: #fdf8d8; color: #33280f; box-shadow: inset 0 1px 3px rgb(0 0 0 / .4); }
   #draft::placeholder { color: #6a5723; }
-  #composer #add-photo { color: #6a5723; }
+  #composer :is(#add-photo, #draft-star) { color: #6a5723; }
   #composer.writing #add-photo { color: var(--ink); }
   #composer { box-shadow: 0 -1px 0 rgb(0 0 0 / .5); }
   &[data-theme=dark] :is(#draft, #draft-more) { background: #3b3625; color: #efe5bb; }
   &[data-theme=dark] #draft::placeholder { color: #bfb07a; }
-  &[data-theme=dark] #composer:not(.writing) #add-photo { color: #bfb07a; }
+  &[data-theme=dark] #composer:not(.writing) #add-photo, &[data-theme=dark] #composer #draft-star { color: #bfb07a; }
   &[data-theme=dark] .past-card:not(.big) { background: #dad2b4; }
   #composer :is(.rescue, .suggest, #spot-auto) { --ink: #33280f; --sub: #6a5723; --gold-ink: #7a3f12; --soft: #f0e08f; --fill: #f1e7a9; color: var(--ink); }
   &[data-theme=dark] #composer :is(.rescue, .suggest, #spot-auto) { --ink: #efe5bb; --sub: #bfb07a; --gold-ink: #f0cd7c; --soft: #4a4223; --fill: #454029; }

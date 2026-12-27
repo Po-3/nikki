@@ -19,6 +19,7 @@ const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = "nikki-draft";
 const DRAFT_PHOTOS_KEY = "nikki-draft-photos";
 const DRAFT_WHEN_KEY = "nikki-draft-when";
+const DRAFT_STAR_KEY = "nikki-draft-star";
 const DRAFT_LOST_KEY = "nikki-draft-lost";
 const EDIT_KEY = "nikki-edit";
 
@@ -733,6 +734,13 @@ const draftPhotos = photoTray($("draft-photos"), () => {
 // 記録する時刻。書き終えて送ったときではなく、入力欄を押したとき { day, time, at }。picked は自分で選び直した時刻、taken は付けた写真を撮った { date, time }
 let when = null;
 const draftEmpty = () => !$("draft").value.trim() && !draftPhotos.list.length && !addingPhotos;
+let draftStar = false; // 送る前に付けたお気に入りの星。送るか、何も書かずに閉じたら消える
+function setDraftStar(on) {
+  draftStar = on;
+  $("draft-star").setAttribute("aria-pressed", on);
+}
+/** 写真を選んでいる間は、欄が閉じても星を残す */
+const dropDraftStar = () => { if (draftStar && draftEmpty() && !choosing && !$("sorter").open) setDraftStar(false); };
 const clockNow = () => ({ day: todayKey(), time: nowTime(), at: Date.now(), on: selected }); // on は、開いていた日
 
 /** いまの下書きが入る日と時刻。自分で選んだ時刻、文の先頭に書いた時刻、入力欄を押した時刻の順に使う */
@@ -763,7 +771,8 @@ function renderWhen(fold = false) {
   // ほかの日を開いているときに押すと、その日に入ってしまう。広げて、入る日を見てから送ってもらう
   $("composer").classList.toggle("away", folded && (when.on ?? selected) !== selected);
   // 時刻を自分で直してあれば、見えないまま送らないように、帯にも出す
-  $("draft-more").replaceChildren(...(folded ? [when.picked ? el("small", "", draftPlace().time) : "", text.replace(/\s+/g, " ").slice(0, 80)] : []));
+  $("draft-more").replaceChildren(...(folded ? [draftStar ? el("i", "", "★") : "", when.picked ? el("small", "", draftPlace().time) : "", text.replace(/\s+/g, " ").slice(0, 80)] : []));
+  $("draft-more").setAttribute("aria-label", `書きかけの続きを書く${draftStar ? "（お気に入り）" : ""}`);
   showWay();
   if (!when) return;
   const { date, time } = draftPlace();
@@ -775,18 +784,20 @@ function renderWhen(fold = false) {
 function startWriting() {
   choosing = false;
   clearTimeout(leaving); // 閉じてすぐ押し直したとき
+  if (!when) dropDraftStar();
   if (!when || (draftEmpty() && !when.picked)) when = clockNow();
   when.on = selected;
   renderWhen();
 }
 function stopWriting() {
   when = null;
+  dropDraftStar();
   renderWhen();
   fitDraft();
 }
 /** 欄を離れていたら、「さがす」「ふりかえり」の並ぶ1行の帯へ戻す。何も書いていなければ片付け、書きかけの文はたたむ。写真を選んでいる間は残す */
 function tidyDraft() {
-  if (!when) return;
+  if (!when) return dropDraftStar();
   if (draftEmpty() && !choosing && !$("sorter").open && !usingDraft()) stopWriting();
   else renderWhen(true);
 }
@@ -921,6 +932,7 @@ function keepDraft() {
     localStorage.setItem(DRAFT_KEY, $("draft").value);
     localStorage.setItem(DRAFT_PHOTOS_KEY, JSON.stringify(draftPhotos.list));
     localStorage.setItem(DRAFT_WHEN_KEY, JSON.stringify(draftEmpty() ? null : when));
+    localStorage.setItem(DRAFT_STAR_KEY, draftStar && !draftEmpty() ? "1" : "");
   } catch { /* 下書きは残せなくても書ける */ }
 }
 
@@ -938,7 +950,8 @@ $("draft").addEventListener("keydown", (e) => {
 
 const draftGuard = guard($("draft"), $("draft-rescue"), DRAFT_LOST_KEY);
 
-keepKeyboard($("send"), $("add-photo"));
+keepKeyboard($("send"), $("add-photo"), $("draft-star"));
+$("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keepDraft(); });
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
 
 let sending = false;
@@ -954,7 +967,7 @@ $("composer").addEventListener("submit", async (e) => {
   const tagged = takeTags(text);
   const added = tagged.names.map(newSpot);
   const place = draftPlace(), taken = when?.taken?.time === place.time;
-  const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos, createdAt: now, updatedAt: now };
+  const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos, ...(draftStar && { star: true }), createdAt: now, updatedAt: now };
   const ok = await attempt(() => db.putAll({ entries: [entry], spots: added }));
   sending = false;
   if (!ok) return;
@@ -962,7 +975,7 @@ $("composer").addEventListener("submit", async (e) => {
   dropTakenToast();
   if ($("draft").value === raw) { $("draft").value = ""; draftGuard.start(""); }
   draftPhotos.set(draftPhotos.list.filter((p) => !photos.includes(p)));
-  if (draftEmpty()) when = null;
+  if (draftEmpty()) { when = null; setDraftStar(false); }
   renderWhen();
   fitDraft();
   keepDraft();
@@ -2214,6 +2227,15 @@ function renderMonthList() {
 
 /* ---------- お気に入り ---------- */
 
+/** まだ送っていない日記に付ける星。押すたびに入れ替わり、いまどちらかを change へ渡す */
+function starButton(name, on, change) {
+  const b = button("star icon", "", () => { on = !on; b.setAttribute("aria-pressed", on); change(on); });
+  b.append($("draft-star").firstElementChild.cloneNode(true));
+  b.setAttribute("aria-label", name);
+  b.setAttribute("aria-pressed", on);
+  keepKeyboard(b);
+  return b;
+}
 function showStar(b, entry) {
   b.setAttribute("aria-pressed", !!entry.star);
   b.onclick = () => star(entry.id, b);
@@ -2239,7 +2261,7 @@ function renderStars() {
     const head = button("trip-day", "", () => goToDay(day));
     head.append(el("b", "", formatDate(day)), el("small", "", tripsOn(day)[0]?.title ?? ""));
     return [head, ...inside.map(entryRow)];
-  }) : [el("p", "", words.length ? "当てはまるお気に入りはありません。" : "日記を押して「お気に入り」を押すと、ここに集まります。")]));
+  }) : [el("p", "", words.length ? "当てはまるお気に入りはありません。" : "書くときに☆を押すか、書いた日記を押して「お気に入り」を押すと、ここに集まります。")]));
   wearLayout($("stars-panel"), layoutNow());
 }
 
@@ -2428,7 +2450,7 @@ async function sortOrAdd(tray, files) {
     return;
   }
   if (unknown.length) groups.push({ ...place, files: unknown, unknown: true });
-  sorting = { groups: groups.map((g) => ({ ...g, photos: [] })), total: files.length, unreadable: 0 };
+  sorting = { groups: groups.map((g) => ({ ...g, photos: [], star: draftStar })), total: files.length, unreadable: 0 };
   openSorter();
 }
 const BACK_TO_NOW = "いまの時刻にする";
@@ -2470,7 +2492,8 @@ function openSorter() {
       g.input.setAttribute("aria-label", `${g.time}の写真へのひとこと`);
       for (const type of ["input", "focus"]) g.input.addEventListener(type, fitShot);
     }
-    box.append(el("b", "", g.time), pics, g.input);
+    const star = starButton(`${g.time}の写真をお気に入りにする`, g.star, (on) => { g.star = on; });
+    box.append(el("b", "", g.time), pics, star, g.input);
     return [...head, box];
   }));
   $("sorter").showModal();
@@ -2544,6 +2567,7 @@ $("sorter").addEventListener("close", () => {
 $("sorter-one").addEventListener("click", () => {
   sorting.done = true;
   $("sorter").close();
+  setDraftStar(sorting.groups.some((g) => g.star));
   $("draft").value = sorting.groups.map((g) => g.input.value.trim()).filter(Boolean).join("\n");
   draftPhotos.set(sorting.groups.flatMap((g) => g.photos));
   when ??= clockNow();
@@ -2556,7 +2580,7 @@ $("sorter-all").addEventListener("click", async () => {
   const made = sorting.groups.map((g) => {
     const tagged = takeTags(g.input.value.trim());
     tagged.names.forEach((n) => names.add(n));
-    return { id: newId(), date: g.date, ...chosenTime(g.time, tagged.text), text: tagged.text, photos: g.photos, createdAt: at, updatedAt: at };
+    return { id: newId(), date: g.date, ...chosenTime(g.time, tagged.text), text: tagged.text, photos: g.photos, ...(g.star && { star: true }), createdAt: at, updatedAt: at };
   });
   const added = [...names].map(newSpot);
   const ok = await attempt(() => db.putAll({ entries: made, spots: added }));
@@ -3313,6 +3337,7 @@ $("version").textContent = `にっき ${self.APP_VERSION}`;
 tellUpdated();
 try {
   $("draft").value = localStorage.getItem(DRAFT_KEY) ?? "";
+  setDraftStar(localStorage.getItem(DRAFT_STAR_KEY) === "1");
   when = JSON.parse(localStorage.getItem(DRAFT_WHEN_KEY)); // 下の set が下書きを書き直すので、先に読む
   draftPhotos.set(JSON.parse(localStorage.getItem(DRAFT_PHOTOS_KEY)) ?? []);
 } catch { /* 下書きなし */ }

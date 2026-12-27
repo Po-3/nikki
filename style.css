@@ -540,7 +540,7 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #composer .quick { order: 3; }
 .quick { flex: none; display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 50px; height: 48px; padding: 0 2px; border-radius: 12px; font-size: 11px; line-height: 1.2; color: var(--sub); }
 .quick svg { width: 25px; height: 25px; color: var(--ink); }
-#composer:not(.writing) :is(#send, #draft-hide) { display: none; }
+#composer:not(.writing) :is(#send, #draft-hide, #draft-star) { display: none; }
 #composer.writing .quick { display: none; }
 #composer.writing { padding: 10px 10px calc(8px + env(safe-area-inset-bottom)); row-gap: 8px; }
 .kb #composer.writing { padding-bottom: 8px; }
@@ -551,12 +551,15 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #composer.away #send { display: none; }
 #draft-more small { margin-right: 8px; font-size: 14px; color: var(--soft-ink, var(--gold-ink)); font-variant-numeric: tabular-nums; }
 #composer.away #draft-more { padding-right: 18px; }
-.writing #draft { flex: 0 0 100%; border-radius: 16px; padding: 11px 16px; }
+#draft-more i { margin-right: 6px; font-size: 15px; font-style: normal; color: var(--ring); }
+.writing #draft { flex: 0 0 100%; border-radius: 16px; padding: 11px 48px 11px 16px; }
+/* お気に入りの星は、道具の列には入りきらないので、書く欄の右上に重ねる */
+#composer #draft-star { order: 1; align-self: flex-start; margin: 2px 3px 0 -52px; z-index: 1; }
 #composer.writing > .spacer { display: block; order: 4; }
 .writing #draft-when { order: 2; flex: none; gap: 6px; padding: 0; }
 #composer.writing #add-photo { order: 3; margin: 0; }
 .writing #draft-hide { order: 6; }
-.writing #send { order: 7; width: 56px; border-radius: 22px; }
+.writing #send { order: 7; width: 56px; margin-left: auto; border-radius: 22px; }
 #composer .suggest, #composer .tray, #composer .rescue { order: 0; }
 #draft-when label { padding: 0 12px; gap: 5px; font-size: 14px; background: var(--soft); }
 #draft-time { width: 2.75em; font-size: 16px; }
@@ -866,6 +869,9 @@ mark { padding: 1px 0; }
 .shot b { padding-top: 2px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .shot .pics { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
 .shot .pics > * { flex: none; width: 82px; height: 82px; border-radius: 11px; object-fit: cover; background: var(--hole); }
+.shot .star { width: 44px; height: 44px; margin-left: -8px; color: var(--sub); }
+/* 書いている間は、付けたかどうかがひと目で分かるように、一覧の★と同じ色で塗る */
+:is(#draft-star, .shot .star)[aria-pressed=true] svg { fill: var(--ring); }
 .shot textarea { grid-column: 2; width: 100%; min-height: 44px; padding: 10px 14px; border: 0; border-radius: 14px; background: var(--fill); font-size: 16px; line-height: 1.5; resize: none; overflow: hidden; scroll-margin: 70px 0 24px; }
 .foot { position: sticky; bottom: 0; margin: 0 -14px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); background: var(--card); box-shadow: 0 -1px 0 var(--line); }
 .foot .text { min-height: 50px; }
