@@ -80,6 +80,8 @@ export function thumbImage(photo) {
   img.height = photo.h;
   img.alt = "";
   img.dataset.photo = photo.id;
+  // 読み込む前から同じ大きさの場所を取っておく（あとから画面がずれないように）
+  img.src = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${photo.w}' height='${photo.h}'/%3E`;
   watcher.observe(img);
   return img;
 }
@@ -87,7 +89,7 @@ export function thumbImage(photo) {
 /** 同期で写真が届いたら、出ている枠に入れる */
 export function arrived(id) {
   for (const img of document.querySelectorAll("img[data-photo]")) {
-    if (img.dataset.photo === id && !img.src) thumbUrl(id).then((u) => { img.src = u; }, console.error);
+    if (img.dataset.photo === id && img.src.startsWith("data:")) thumbUrl(id).then((u) => { img.src = u; }, console.error);
   }
 }
 

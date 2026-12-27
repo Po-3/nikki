@@ -14,21 +14,30 @@
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <link rel="stylesheet" href="./style.css">
 <script src="./version.js"></script>
+<script>
+  // 選んだ明るさと文字の大きさを、最初の表示から使う（app.js を待つと、暗い画面でも一瞬白く光る）
+  (() => {
+    const setting = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+    const theme = setting("nikki-theme") ?? "auto";
+    const dark = theme === "dark" || (theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+    Object.assign(document.documentElement.dataset, { theme: dark ? "dark" : "light", size: setting("nikki-size") ?? "normal" });
+    if (dark) document.querySelector("meta[name=theme-color]").content = "#25211d";
+  })();
+</script>
 <script type="module" src="./app.js"></script>
 </head>
 <body>
 <div id="app">
   <header>
     <div class="bar">
-      <h1><button id="open-month" type="button" aria-haspopup="dialog" aria-describedby="date-hint"><span id="date"></span><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button></h1>
-      <span id="date-hint" hidden>カレンダーを開く</span>
+      <button id="view-prev" class="icon" type="button" aria-label="前の月" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="heading">
+        <h1><button id="open-month" type="button" aria-describedby="date-hint"><span id="date"></span><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button></h1>
+        <span id="date-hint" hidden>カレンダーを開く</span>
+        <p id="day-note"></p>
+      </div>
+      <button id="view-next" class="icon" type="button" aria-label="次の月" hidden><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       <button id="go-today" type="button" hidden><span>今日</span></button>
-      <button id="open-search" class="icon" type="button" aria-label="日記を探す">
-        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
-      </button>
-      <button id="open-trips" class="icon" type="button" aria-label="ふりかえりを開く">
-        <svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 4.5V18C7 18 10 18.5 12 20c2-1.5 5-2 8.5-2V4.5C17 4.5 14 5 12 6.5zM12 6.5V20"/></svg>
-      </button>
       <button id="open-settings" class="icon" type="button" aria-label="設定">
         <svg viewBox="0 0 24 24"><path d="M10.4 5.2L10.6 2.8L13.4 2.8L13.6 5.2L15.7 6.1L17.5 4.5L19.5 6.5L17.9 8.3L18.8 10.4L21.2 10.6L21.2 13.4L18.8 13.6L17.9 15.7L19.5 17.5L17.5 19.5L15.7 17.9L13.6 18.8L13.4 21.2L10.6 21.2L10.4 18.8L8.3 17.9L6.5 19.5L4.5 17.5L6.1 15.7L5.2 13.6L2.8 13.4L2.8 10.6L5.2 10.4L6.1 8.3L4.5 6.5L6.5 4.5L8.3 6.1z"/><circle cx="12" cy="12" r="2.8"/></svg>
         <i id="settings-dot" hidden></i>
@@ -36,11 +45,7 @@
     </div>
     <div class="weekdays" aria-hidden="true"></div>
     <div id="weeks"><div id="track"></div></div>
-    <div id="view-bar">
-      <button id="view-prev" class="icon" type="button" aria-label="前の月" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <button id="view-toggle" type="button" aria-controls="weeks"><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg><span></span></button>
-      <button id="view-next" class="icon" type="button" aria-label="次の月" hidden><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
-    </div>
+    <button id="view-toggle" type="button" aria-controls="weeks"><i></i></button>
   </header>
 
   <div id="update" role="status" hidden><span></span><button id="update-now" type="button">更新する</button></div>
@@ -48,31 +53,31 @@
   <main id="timeline" tabindex="-1"></main>
 
   <form id="composer">
-    <div id="draft-when" hidden>
-      <label><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="draft-date"></span><input id="draft-time" type="text" inputmode="numeric" enterkeyhint="done" maxlength="5" autocomplete="off" aria-label="記録する時刻"><span>に記録</span></label>
-      <button id="when-now" type="button" aria-label="いまの時刻にする">いま</button>
-      <span class="spacer"></span>
-      <button id="draft-wide" type="button" aria-pressed="false" hidden>広げる</button>
-      <button id="draft-hide" class="hide-kb" type="button" aria-label="キーボードを閉じる"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="11.5" rx="2"/><path d="M7 7.5h.01M12 7.5h.01M17 7.5h.01M8.5 11.5h7M9 18.5l3 3 3-3"/></svg></button>
-    </div>
     <div id="draft-rescue" class="rescue" role="status" hidden><span></span><button type="button">元に戻す</button><button class="icon" type="button" aria-label="戻さずに閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="draft-spots" class="suggest" hidden></div>
     <div id="draft-photos" class="tray" hidden></div>
+    <textarea id="draft" rows="1" aria-label="日記を書く"></textarea>
+    <div id="draft-when" hidden>
+      <label><span id="draft-date"></span><input id="draft-time" type="text" inputmode="numeric" enterkeyhint="done" maxlength="5" autocomplete="off" aria-label="記録する時刻"><span class="ni">に記録</span></label>
+      <button id="when-now" type="button" aria-label="いまの時刻にする">いま</button>
+    </div>
     <button id="add-photo" class="icon" type="button" aria-label="写真を付ける"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg></button>
-    <textarea id="draft" rows="1" placeholder="いま、どんな感じ？" aria-label="日記を書く"></textarea>
+    <span class="spacer"></span>
+    <button id="draft-hide" class="icon hide-kb" type="button" aria-label="キーボードを閉じる"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="11.5" rx="2"/><path d="M7 7.5h.01M12 7.5h.01M17 7.5h.01M8.5 11.500h7M9 18.500l3 3 3-3"/></svg></button>
     <button id="send" type="submit" aria-label="残す" disabled>
       <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
     </button>
+    <button id="open-search" class="quick" type="button"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>さがす</button>
+    <button id="open-trips" class="quick" type="button"><svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 4.5V18C7 18 10 18.5 12 20c2-1.5 5-2 8.5-2V4.5C17 4.5 14 5 12 6.5zM12 6.5V20"/></svg>ふりかえり</button>
   </form>
 </div>
 
 <dialog id="month" aria-labelledby="month-title">
   <div class="sheet-head">
-    <button id="prev-month" class="icon" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-    <h2 aria-live="polite"><button id="month-title" type="button"></button></h2>
-    <button id="next-month" class="icon" type="button"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button id="prev-year" class="icon" type="button" aria-label="前の年"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 id="month-title" aria-live="polite"></h2>
+    <button id="next-year" class="icon" type="button" aria-label="次の年"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
-  <div id="month-weekdays" class="weekdays" aria-hidden="true"></div>
   <div id="month-grid"></div>
   <button id="month-today" class="text wide" type="button">今日へ</button>
 </dialog>
@@ -82,6 +87,7 @@
     <input id="query" class="query" type="search" placeholder="ことばで探す" aria-label="探すことば" autocomplete="off" enterkeyhint="search">
     <button class="head-text" type="button" data-close>閉じる</button>
   </form>
+  <div id="search-filters" class="chips" hidden></div>
   <p id="search-count" role="status"></p>
   <div id="results"></div>
 </dialog>
@@ -176,6 +182,10 @@
     <h2 id="look-title">見た目</h2>
     <span class="icon"></span>
   </div>
+  <h3>明るさ</h3>
+  <div id="themes" class="tabs"></div>
+  <h3>日記の文字の大きさ</h3>
+  <div id="sizes" class="tabs"></div>
   <h3>レイアウト</h3>
   <div id="layouts"></div>
   <h3>並び順</h3>
@@ -229,26 +239,27 @@
 
 <dialog id="trips" class="tall" aria-labelledby="trips-title">
   <div class="sheet-head">
-    <span class="icon"></span>
+    <button id="new-trip" class="head-text" type="button" aria-label="新しいまとめを作る">＋ まとめ</button>
     <h2 id="trips-title">ふりかえり</h2>
     <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
-  <input id="unit-query" class="query" type="search" placeholder="まとめ・スポットを探す" aria-label="まとめとスポットを探すことば" autocomplete="off" enterkeyhint="search">
+  <input id="unit-query" class="query" type="search" placeholder="まとめ・写真・スポットを探す" aria-label="まとめとスポットを探すことば" autocomplete="off" enterkeyhint="search">
   <div class="tabs-bar">
     <div class="tabs">
       <button id="tab-trips" type="button" aria-pressed="true">まとめ</button>
+      <button id="tab-photos" type="button" aria-pressed="false">写真</button>
       <button id="tab-spots" type="button" aria-pressed="false">スポット</button>
       <button id="tab-fixes" type="button" aria-pressed="false">なおし</button>
     </div>
   </div>
   <div id="trips-panel">
-    <button id="new-trip" class="text primary wide" type="button">新しいまとめを作る</button>
     <div id="trip-list"></div>
   </div>
+  <div id="photos-panel" hidden></div>
   <div id="spots-panel" hidden>
-    <div class="row">
-      <button id="sort-recent" class="text" type="button" aria-pressed="true">最近行った順</button>
-      <button id="sort-count" class="text" type="button" aria-pressed="false">回数が多い順</button>
+    <div class="chips">
+      <button id="sort-recent" type="button" aria-pressed="true">最近行った順</button>
+      <button id="sort-count" type="button" aria-pressed="false">回数が多い順</button>
     </div>
     <div id="spot-list"></div>
   </div>
@@ -266,7 +277,7 @@
     <button id="trip-find" class="icon" type="button" aria-label="このまとめ全体から探す"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/></svg></button>
     <button id="trip-edit" class="head-text" type="button">編集</button>
   </div>
-  <p id="trip-range"></p>
+  <div id="trip-cover"><div id="trip-cover-photo"></div><strong></strong><p id="trip-range"></p></div>
   <input id="trip-query" class="query" type="search" placeholder="このまとめ全体から探す" aria-label="このまとめ全体から探すことば" autocomplete="off" enterkeyhint="search">
   <p id="trip-found" role="status"></p>
   <nav id="trip-nav" aria-label="何日目を見るか"></nav>
@@ -303,6 +314,7 @@
   <dl id="spot-facts"></dl>
   <p id="spot-auto" hidden>日記から自動で見つけました<button id="spot-not" type="button">場所ではない</button></p>
   <div id="spot-days" class="days"></div>
+  <button id="spot-count-edit" class="plain" type="button" aria-pressed="false">訪れた回数を直す</button>
 </dialog>
 
 <dialog id="spot-editor" aria-label="スポットの名前">
@@ -354,6 +366,8 @@
 
 <dialog id="viewer" aria-label="写真">
   <div id="viewer-track" tabindex="0"></div>
+  <p id="viewer-count"></p>
+  <div id="viewer-info"><p id="viewer-text"></p><button id="viewer-go" type="button"></button></div>
   <p id="viewer-note" role="status"></p>
   <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </dialog>
