@@ -93,7 +93,7 @@
 
 <dialog id="search" class="tall" aria-label="日記を探す">
   <form id="search-form" class="sheet-head">
-    <input id="query" class="query" type="search" placeholder="ことばで探す" aria-label="探すことば" autocomplete="off" enterkeyhint="search">
+    <input id="query" class="query" type="search" placeholder="ことば・日付・県名" aria-label="探すことば" autocomplete="off" enterkeyhint="search">
     <button class="head-text" type="button" data-close>閉じる</button>
   </form>
   <div id="search-filters" class="chips" hidden></div>
@@ -277,9 +277,11 @@
   <div id="photos-panel" hidden></div>
   <div id="links-panel" hidden></div>
   <div id="spots-panel" hidden>
-    <div class="chips">
+    <div id="spot-kinds" class="chips"></div>
+    <div class="chips sorts">
       <button id="sort-recent" type="button" aria-pressed="true">最近行った順</button>
       <button id="sort-count" type="button" aria-pressed="false">回数が多い順</button>
+      <label class="pick"><select id="spot-area" aria-label="都道府県で絞る"></select><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></label>
     </div>
     <div id="spot-list"></div>
   </div>
@@ -324,7 +326,9 @@
 <dialog id="copying" class="tall" aria-labelledby="copying-title">
   <div class="sheet-head">
     <button class="icon" type="button" aria-label="戻る" data-close><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button id="copying-prev" class="step" type="button" aria-label="前の日記の日"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
     <h2 id="copying-title" tabindex="-1" autofocus></h2>
+    <button id="copying-next" class="step" type="button" aria-label="次の日記の日"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
     <span class="icon"></span>
   </div>
   <div id="copying-text"></div>
@@ -393,7 +397,7 @@
   <label id="spot-pref">都道府県<select aria-describedby="spot-pref-why"></select><small id="spot-pref-why"></small></label>
   <p id="spot-auto" hidden>日記から自動で見つけました<button id="spot-not" type="button">場所ではない</button></p>
   <div id="spot-days" class="days"></div>
-  <button id="spot-count-edit" class="plain" type="button" aria-pressed="false">訪れた回数を直す</button>
+  <button id="spot-count-done" class="plain" type="button">直し終える</button>
 </dialog>
 
 <dialog id="spot-editor" aria-label="スポットの名前">

@@ -82,6 +82,7 @@ export function thumbImage(photo) {
   img.height = photo.h;
   img.alt = "";
   img.dataset.photo = photo.id;
+  img.style.setProperty("--ratio", `${photo.w} / ${photo.h}`); // 大きさの決まった枠を、読み込む前から取る（あとから伸びると、見せたい所がずれる）
   // 読み込む前から同じ大きさの場所を取っておく（あとから画面がずれないように）
   img.src = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${photo.w}' height='${photo.h}'/%3E`;
   watcher.observe(img);

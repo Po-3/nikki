@@ -295,7 +295,7 @@ function pastCard(big) {
     .map((d) => [`${Number(selected.slice(0, 4)) - Number(d.slice(0, 4))}年前の${word}`, d]);
   // 1年前が無い日は、もう少し近い同じ日を出す（何も書いていない日だけ）
   const near = big && selected === todayKey() ? [[6, "半年前"], [3, "3か月前"], [1, "1か月前"]].map(([n, name]) => [`${name}の${word}`, shiftMonth(selected, -n)]).filter(([, d]) => written.has(d)) : [];
-  if (years.length > 1) return [yearStrip(years.map(([, d]) => d), word)];
+  if (years.length > 1) return [yearStrip(years.map(([, d]) => d))];
   const [found] = [...years, ...near];
   if (!found) return [];
   const [title, day] = found;
@@ -460,12 +460,14 @@ function hello() {
 /** 今日を開いたら、いま書いたばかりの所（いちばん下）を見せる。前の日を読むときは朝から */
 function toLatest() {
   const box = $("timeline");
+  showWeek();
   box.scrollTop = selected === todayKey() && !newestFirst && !monthView ? box.scrollHeight : 0;
 }
 
 let atEnd = false;
 $("timeline").addEventListener("scroll", (e) => { atEnd = e.target.scrollTop + e.target.clientHeight >= e.target.scrollHeight - 24; }, { passive: true });
-new ResizeObserver(() => { if (atEnd) $("timeline").scrollTop = $("timeline").scrollHeight; }).observe($("timeline"));
+// キーボードが出て狭くなっても、終わり（最後に書いた日記）を見せたままにする。新しい順のときは、書き始めに上を見せる
+new ResizeObserver(() => { if (atEnd && !newestFirst) $("timeline").scrollTop = $("timeline").scrollHeight; }).observe($("timeline"));
 
 /** 開いているまとめの画面も含めて描き直す */
 function refresh() {
@@ -626,7 +628,7 @@ let viewerWatch = null;
 let viewerAt = null; // めくって、開いたのとは別の写真を見ているとき、その id
 const resetZoom = photoZoom($("viewer-track"));
 pullToClose($("viewer"), $("viewer-track"));
-for (const d of document.querySelectorAll("dialog.tall:not(#sorter), #month")) pullToClose(d, d, true);
+for (const d of document.querySelectorAll("dialog.tall:not(#sorter), #month, #editor")) pullToClose(d, d, true);
 
 /** 同じ画面に並んでいる日記の写真を、上から順に [[日記, 何枚目], …]。1件の中だけで行き止まりにしないため */
 function photosAround(b) {
@@ -744,6 +746,7 @@ const draftPhotos = photoTray($("draft-photos"), () => {
 
 // 記録する時刻。書き終えて送ったときではなく、入力欄を押したとき { day, time, at }。picked は自分で選び直した時刻、over はそれが文の時刻の代わりに選んだ「いま」だという印、taken は付けた写真を撮った { date, time }
 let when = null;
+let waiting = false; // 続けて書けるように、送ったあとも書く形のまま待っているか。時刻は、次を打ち始めたときのものにする
 const draftEmpty = () => !$("draft").value.trim() && !draftPhotos.list.length && !addingPhotos;
 let draftStar = false; // 送る前に付けたお気に入りの星。送るか、何も書かずに閉じたら消える
 function setDraftStar(on) {
@@ -826,20 +829,26 @@ function renderWhen(fold = false) {
   $("draft-when").classList.toggle("two", !!other);
   $("when-now").textContent = label;
   $("when-now").setAttribute("aria-label", other ? `${label} の時刻にする` : "いまの時刻にする");
+  $("when-now").hidden = !other && date === selected && time === nowTime(); // 押しても変わらない間は出さない
 }
 
 /** 書き始め。まだ何も書いていなければ、押し直すたびにその時刻にする */
 function startWriting() {
-  choosing = false;
+  choosing = waiting = false;
   clearTimeout(leaving); // 閉じてすぐ押し直したとき
   turnPage();
-  if (!when) dropDraftStar();
+  if (!when) {
+    dropDraftStar();
+    // 新しい順のときは、上にある新しい日記を見せる（だいぶ下まで読み進めていたときは、そのまま）
+    if (newestFirst && $("timeline").scrollTop < $("timeline").clientHeight / 2) $("timeline").scrollTop = 0;
+  }
   if (!when || (draftEmpty() && (!when.picked || when.over))) when = clockNow();
   when.on = selected;
   renderWhen();
 }
 function stopWriting() {
   when = null;
+  waiting = false;
   dropDraftStar();
   renderWhen();
   fitDraft();
@@ -919,7 +928,15 @@ $("when-now").addEventListener("click", () => {
   keepDraft();
 });
 keepKeyboard($("when-now"));
-setInterval(() => { if (when && !document.hidden) { turnPage(); renderWhen(); } }, 15000);
+/** 分が変わったら、すぐに時刻の行へ映す（「いま」は、記録する時刻がいまとずれたときに出す） */
+function onMinute() {
+  setTimeout(onMinute, 60050 - Date.now() % 60000);
+  if (!when || document.hidden) return;
+  turnPage();
+  if (waiting && draftEmpty() && !when.picked) when = clockNow();
+  renderWhen();
+}
+onMinute();
 
 /**
  * 書く欄は、文に合わせて伸びる。キーボードの上に見えている所いっぱいまで来たら、書き終えた行から上へ隠れていく。
@@ -992,7 +1009,8 @@ function keepDraft() {
 
 $("draft").addEventListener("input", () => {
   turnPage();
-  if (!when) when = clockNow();
+  if (!when || (waiting && !when.picked)) when = clockNow();
+  waiting = false;
   renderWhen();
   fitDraft();
   keepDraft();
@@ -1006,6 +1024,10 @@ $("draft").addEventListener("keydown", (e) => {
 const draftGuard = guard($("draft"), $("draft-rescue"), DRAFT_LOST_KEY);
 
 keepKeyboard($("send"), $("add-photo"), $("draft-star"));
+// 書く欄のまわりのすき間や、まだ押せない「↑」を押しても、キーボードを閉じない
+for (const type of ["touchend", "mousedown"]) $("composer").addEventListener(type, (e) => {
+  if (usingDraft() && e.cancelable && !e.target.closest("button, input, textarea, label")) e.preventDefault();
+}, { passive: false });
 $("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keepDraft(); });
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
 
@@ -1031,7 +1053,11 @@ $("composer").addEventListener("submit", async (e) => {
   dropTakenToast();
   if ($("draft").value === raw) { $("draft").value = ""; draftGuard.start(""); }
   draftPhotos.set(draftPhotos.list.filter((p) => !photos.includes(p)));
-  if (draftEmpty()) { when = null; setDraftStar(false); }
+  if (draftEmpty()) {
+    waiting = usingDraft(); // キーボードが出ている間は、書く形のまま
+    when = waiting ? clockNow() : null;
+    setDraftStar(false);
+  }
   renderWhen();
   fitDraft();
   keepDraft();
@@ -1818,11 +1844,12 @@ $("open-trips").addEventListener("click", () => { dropWay(); $("unit-query").val
 $("unit-query").addEventListener("input", () => { tabAt = {}; renderUnits(); });
 $("unit-query").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("unit-query").blur(); });
 $("new-trip").addEventListener("click", () => openTripEditor(null));
-$("spot-count-edit").addEventListener("click", () => {
-  const on = $("spot").classList.toggle("counting");
-  $("spot-count-edit").setAttribute("aria-pressed", on);
-  $("spot-count-edit").textContent = on ? "直し終える" : "訪れた回数を直す";
-});
+/** 訪れた回数を直している間だけ、日記ごとに「訪問に数えない」を出す */
+function countVisits(on) {
+  $("spot").classList.toggle("counting", on);
+  renderSpot();
+}
+$("spot-count-done").addEventListener("click", () => countVisits(false));
 $("trip-edit").addEventListener("click", () => openTripEditor(trips.find((t) => t.id === tripId)));
 
 $("trip-form").addEventListener("submit", async (e) => {
@@ -2032,15 +2059,37 @@ function suggestSpots(area, box) {
 suggestSpots($("draft"), $("draft-spots"));
 suggestSpots($("edit-text"), $("edit-spots"));
 
-let spotSort = "recent";
+let spotSort = "recent", spotKind = "", spotArea = ""; // 並び順と、絞り込んでいる種類・県
+const SPOT_KINDS = { station: "駅", stay: "宿", other: "そのほか" };
+const kindOf = (s) => (s.name.endsWith("駅") ? "station" : isLodging(s.name) ? "stay" : "other");
+/** 種類の札と、県の選択。選んだ県のものだけを返す */
+function renderSpotFilters(all) {
+  const areas = Map.groupBy(all, ({ s }) => areaOf(s));
+  areas.delete("");
+  if (!areas.has(spotArea)) spotArea = "";
+  const there = areas.get(spotArea) ?? all;
+  const option = (value, label) => Object.assign(el("option", "", label), { value });
+  $("spot-area").replaceChildren(option("", "都道府県"), ...PREFS.filter((p) => areas.has(p)).map((p) => option(p, `${p} ${areas.get(p).length}`)));
+  $("spot-area").value = spotArea;
+  $("spot-area").parentElement.classList.toggle("on", !!spotArea);
+  $("spot-kinds").replaceChildren(...[["", "すべて"], ...Object.entries(SPOT_KINDS)].map(([is, label]) => {
+    const b = button("", "", () => { spotKind = is; renderSpots(); });
+    b.append(label, el("small", "", there.filter(({ s }) => !is || kindOf(s) === is).length));
+    b.setAttribute("aria-pressed", spotKind === is);
+    return b;
+  }));
+  return there;
+}
 function renderSpots() {
   const today = todayKey();
   const words = unitWords();
   const candidates = bySpot(words.length ? entries.filter((e) => hasAny(e.text, words)).sort(inOrder) : []);
-  const list = spots
+  const all = spots
     .map((s) => ({ s, found: words.length ? searchUnit([s.name, ...s.aliases], candidates.get(s.id) ?? [], words) : undefined }))
     .filter((x) => x.found !== null)
     .map((x) => ({ ...x, days: visitDays(x.s, entries, today) }));
+  const kinds = renderSpotFilters(all);
+  const list = kinds.filter(({ s }) => !spotKind || kindOf(s) === spotKind);
   const recent = (a, b) => (b.days[0] ?? "").localeCompare(a.days[0] ?? "") || a.s.name.localeCompare(b.s.name, "ja");
   const order = spotSort === "recent" ? recent : (a, b) => b.days.length - a.days.length || recent(a, b);
   list.sort((a, b) => namedFirst(a, b) || order(a, b));
@@ -2051,7 +2100,7 @@ function renderSpots() {
   $("spot-list").replaceChildren(...(list.length ? list.map(({ s, days, found }) => {
     const row = button("trip-row spot", "", () => { openSpot(s.id); showHits($("spot-days"), words); });
     const box = el("div", "", s.name);
-    box.append(el("small", "", days.length ? `前回 ${formatDate(days[0])}` : "まだ訪れていません"));
+    box.append(el("small", "", [areaOf(s), days.length ? `前回 ${formatDate(days[0])}` : "まだ訪れていません"].filter(Boolean).join("・")));
     if (found?.hits.length && !found.named) box.append(hitNote(found));
     const face = faces.get(s.id);
     const pic = el("span", "spot-face");
@@ -2089,6 +2138,11 @@ function renderSpot() {
   const nodes = [];
   let day;
   const list = entries.filter((e) => mentions(e, spot)).sort((a, b) => b.date.localeCompare(a.date) || inOrder(a, b));
+  if (list.length && !$("spot").classList.contains("counting")) {
+    const fix = button("fix-count", "", () => countVisits(true));
+    fix.textContent = "数え直す";
+    $("spot-facts").querySelector("dd").append(fix);
+  }
   for (const e of list) {
     if (e.date !== day) {
       day = e.date;
@@ -2142,6 +2196,7 @@ async function updateSpot(spot) {
 
 function openSpot(id) {
   spotId = id;
+  $("spot").classList.remove("counting");
   renderSpot();
   if (!$("spot").open) $("spot").showModal();
   $("spot").scrollTop = 0;
@@ -2201,6 +2256,7 @@ $("spot-not").addEventListener("click", () => {
 
 $("sort-recent").addEventListener("click", () => { spotSort = "recent"; renderSpots(); });
 $("sort-count").addEventListener("click", () => { spotSort = "count"; renderSpots(); });
+$("spot-area").addEventListener("change", (e) => { spotArea = e.target.value; renderSpots(); });
 const TABS = ["trips", "photos", "links", "spots", "stars", "fixes"];
 let tabNow = "trips", tabAt = {}; // いま開いているタブと、タブごとに見ていた位置
 for (const which of TABS) {
@@ -2226,9 +2282,10 @@ for (const which of TABS) {
 const textsOf = (list) => list.map((e) => brief(e.text)).filter(Boolean);
 
 /** 「今日と同じ日」。何年分かあるときは、年ごとの札を横に並べる */
-function yearStrip(days, word) {
+const monthDay = (key) => dayText(key).replace(/\(.*/, ""); // 「12月27日」
+function yearStrip(days) {
   const box = el("section", "strip");
-  const head = el("h3", "", `${word}と同じ日`);
+  const head = el("h3", "", `${selected === todayKey() ? "今日" : monthDay(selected)}と同じ日`);
   const all = button("", "", () => openSameDay(selected));
   all.textContent = `${days.length}年分を読む`;
   head.append(all);
@@ -2248,7 +2305,7 @@ function yearStrip(days, word) {
 let sameDay = ""; // 「12-27」のような月日
 function renderSameDay() {
   const thisYear = Number(todayKey().slice(0, 4));
-  $("sameday-title").textContent = dayText(`2024-${sameDay}`).replace(/\(.*/, "");
+  $("sameday-title").textContent = monthDay(`2024-${sameDay}`);
   const days = [...writtenDays()].filter((d) => d.slice(5) === sameDay).sort().reverse();
   $("sameday-list").replaceChildren(...(days.length ? days.map((d) => {
     const list = entries.filter((e) => e.date === d).sort(inOrder);
@@ -2287,6 +2344,45 @@ for (const [id, n] of [["prev", -1], ["next", 1]]) $(`sameday-${id}`).addEventLi
 
 let copyDay = "", copyTop = 0; // 開いている日と、読んでいた位置。写真を見に戻っても、続きから書けるように
 $("open-copying").addEventListener("click", () => openCopying(selected));
+const COPIED_KEY = "nikki-copied"; // 日ごとの「ここまで写した」。{ 日付: 日記の id }。この端末だけに置く
+const COPIED_DAYS = 400;
+function copiedDays() {
+  try { return JSON.parse(localStorage.getItem(COPIED_KEY)) ?? {}; } catch { return {}; }
+}
+/** 押した行までを「写した」にする。同じ行をもう一度押したら外す */
+function markCopied(id) {
+  const { [copyDay]: before, ...rest } = copiedDays();
+  const all = before === id ? rest : { ...rest, [copyDay]: id };
+  keepSetting(COPIED_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-COPIED_DAYS))));
+  showCopied();
+}
+/** 写した所に線を引き、そこまでを薄くする */
+function showCopied() {
+  const box = $("copying-text"), id = copiedDays()[copyDay];
+  box.querySelector(".copied")?.remove();
+  const rows = [...box.children], at = rows.findIndex((row) => row.dataset.id === id), rest = rows.length - at - 1;
+  rows.forEach((row, i) => row.classList.toggle("done", i <= at));
+  rows[at]?.after(el("p", "copied", rest ? `ここまで写した・あと${rest}件` : "この日は、全部写しました"));
+}
+/** 写した所の続きから見せる。まだ写していなければ、いちばん上から */
+function toCopied() {
+  const line = $("copying-text").querySelector(".copied");
+  $("copying").scrollTop = line ? line.offsetTop - $("copying").clientHeight * 0.3 : 0;
+}
+$("copying-text").addEventListener("click", (e) => {
+  const row = e.target.closest("[data-id]");
+  if (row && !e.target.closest("button") && !String(getSelection())) markCopied(row.dataset.id);
+});
+/** 前後の、日記のある日 */
+function copyBeside(way) {
+  const days = [...writtenDays()].sort();
+  return way < 0 ? days.findLast((d) => d < copyDay) : days.find((d) => d > copyDay);
+}
+for (const [name, way] of [["prev", -1], ["next", 1]]) $(`copying-${name}`).addEventListener("click", () => {
+  copyDay = copyBeside(way) ?? copyDay;
+  renderCopying();
+  toCopied();
+});
 /** その日の文を、朝から順に1件1行で並べる。時刻は左にそろえる。書いたことばは変えず、文の中の改行だけ空きに替える（長いURLはサイトの名前にする）。
     写真も、その時刻の所に小さく挟む。文に書いていないこと（買った駅弁など）を、書き忘れないように */
 function renderCopying() {
@@ -2312,15 +2408,19 @@ function renderCopying() {
       row.append(shots);
       row.classList.toggle("only", !text); // 写真だけの記録は、時刻の横から並べる
     }
+    row.dataset.id = e.id;
     return row;
   }));
+  $("copying-prev").disabled = !copyBeside(-1);
+  $("copying-next").disabled = !copyBeside(1);
+  showCopied();
 }
 function openCopying(day) {
   if (copyDay !== day) copyTop = 0;
   copyDay = day;
   renderCopying();
   $("copying").showModal();
-  $("copying").scrollTop = copyTop;
+  if (copyTop) $("copying").scrollTop = copyTop; else toCopied();
   stayAwake();
 }
 $("copying").addEventListener("scroll", () => { if ($("copying").open) copyTop = $("copying").scrollTop; }, { passive: true });
@@ -2773,6 +2873,14 @@ function keepWord() {
 let searchYear = "", photosOnly = false;
 
 /** 何も打っていないとき。前に探したことばと、よく行く所から始められるようにする */
+/** 最近のまとめに出てくる県を、多い順に */
+function recentPrefs() {
+  const count = new Map();
+  for (const t of [...trips].sort((a, b) => b.start.localeCompare(a.start)).slice(0, 12)) {
+    for (const pref of new Set([t.title, ...entriesIn(t).map((e) => ownWords(e.text))].flatMap(areasIn).map((x) => x.pref))) count.set(pref, (count.get(pref) ?? 0) + 1);
+  }
+  return [...count].sort((a, b) => b[1] - a[1]).map(([pref]) => pref);
+}
 function renderSearchStart() {
   const use = (word) => { $("query").value = word; searchYear = ""; photosOnly = false; searchAgain(); };
   const group = (title, words, kind) => {
@@ -2784,7 +2892,9 @@ function renderSearchStart() {
   const today = todayKey();
   const often = spots.map((s) => [s.name, visitDays(s, entries, today).length]).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name]) => name);
   const names = [...trips].sort((a, b) => b.start.localeCompare(a.start)).slice(0, 4).map((t) => t.title);
-  $("results").replaceChildren(...group("前に探したことば", recentWords(), "word"), ...group("よく行く所", often, "place"), ...group("最近のまとめ", names, "trip"));
+  const [y, m, d] = today.split("-").map(Number), before = recentWords();
+  const examples = [`${m}/${d}`, `${y - 1}年${m}月`, ...recentPrefs().filter((p) => !before.includes(p)).slice(0, innerWidth < 380 ? 1 : 2)]; // 1行に収まる分だけ
+  $("results").replaceChildren(...group("前に探したことば", before, "word"), ...group("日付や県名でも探せます", examples, "word"), ...group("よく行く所", often, "place"), ...group("最近のまとめ", names, "trip"));
 }
 
 function renderFilters(list) {
@@ -2835,6 +2945,19 @@ function prefsOfSpots(list) {
     }
   }
   return out;
+}
+
+/** スポット → いちばんありそうな県（分からなければ空）。全部の日記を見て時間がかかるので、スポットを見つけ直すまで使い回す */
+let areaMap = null, areaFrom = null;
+function areaOf(spot) {
+  if (areaFrom !== spots) {
+    areaFrom = spots;
+    areaMap = new Map([...prefsOfSpots(entries).values()].flatMap(({ spot, prefs }) => {
+      const [pref, { sure }] = [...prefs].sort((a, b) => b[1].count - a[1].count)[0];
+      return isChain(spot.name) && !sure ? [] : [[spot, pref]]; // どこにでもある店は、県を決めない
+    }));
+  }
+  return spot.pref ?? areaMap.get(spot) ?? "";
 }
 
 /** その県にありそうな所。泊まった所、まとめ、そのほかのスポットの順。rest は県名のほかに入れたことば。days は、それが出てくる日記（新しい順） */
@@ -2951,6 +3074,21 @@ function renderSearch() {
   resultWatch.observe(more);
 }
 
+/** 範囲の文字を <mark> で包む。スポットのリンクをまたぐときは、文字の部品ごとに分ける */
+function tint(ranges) {
+  const parts = ranges.flatMap((r) => {
+    const top = r.commonAncestorContainer, walk = document.createTreeWalker(top, NodeFilter.SHOW_TEXT), nodes = top.nodeType === 3 ? [top] : [];
+    if (!nodes.length) while (walk.nextNode()) if (r.intersectsNode(walk.currentNode)) nodes.push(walk.currentNode);
+    return nodes.map((n) => [n, n === r.startContainer ? r.startOffset : 0, n === r.endContainer ? r.endOffset : n.length]);
+  }).filter(([, from, to]) => to > from);
+  for (const [node, from, to] of parts.reverse()) {
+    const word = node.splitText(from), mark = el("mark");
+    word.splitText(to - from);
+    word.replaceWith(mark);
+    mark.append(word);
+  }
+}
+
 /** 飛んだ先の日記の中で、探したことばに印を付け、はじめの1つが見える所まで動かす。長い日記の終わりのほうに当たっても迷わないように */
 function showWords(row, words) {
   const box = row.querySelector(".words");
@@ -2967,8 +3105,8 @@ function showWords(row, words) {
     return range;
   });
   if (!ranges.length) return false;
-  if (globalThis.Highlight) CSS.highlights.set("sought", new Highlight(...ranges));
-  const view = $("timeline").getBoundingClientRect(), at = ranges[0].getBoundingClientRect();
+  tint(ranges);
+  const view = $("timeline").getBoundingClientRect(), at = box.querySelector("mark").getBoundingClientRect();
   $("timeline").scrollTop += at.top - view.top - view.height * 0.35;
   return true;
 }
@@ -3059,7 +3197,11 @@ for (const id of ["timeline", "results", "trips", "trip", "spot"]) {
   host.append(up);
   // 画面（dialog）そのものが動くものは中に、一覧だけが動くものはそのすぐ下に置く
   if (box.matches("dialog")) box.append(host); else box.after(host);
-  box.addEventListener("scroll", () => { up.hidden = box.scrollTop < box.clientHeight * 0.8 || box.scrollTop + box.clientHeight > box.scrollHeight - 80; }, { passive: true });
+  box.addEventListener("scroll", () => {
+    const { scrollTop: at, clientHeight: tall, scrollHeight: all } = box;
+    const tail = box.querySelector(":scope > .strip, :scope > .past-card, :scope > .pager"); // その日の終わり。「〇年分を読む」に重ねない
+    up.hidden = at < tall * 0.8 || at + tall > all - 80 || (!!tail && tail.getBoundingClientRect().top < box.getBoundingClientRect().bottom - 8);
+  }, { passive: true });
 }
 
 /* ---------- 見た目 ---------- */
@@ -3366,11 +3508,12 @@ function fitViewport() {
   const vv = window.visualViewport;
   if (!vv || vv.scale > 1.01) return;
   const root = document.documentElement;
-  const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop);
+  const full = root.clientHeight; // innerHeight は、iOS 26 の全画面表示ではキーボードと一緒に縮むので使えない
+  const kb = Math.max(0, full - vv.height - vv.offsetTop);
   root.style.setProperty("--top", `${vv.offsetTop}px`);
   root.style.setProperty("--height", `${vv.height}px`);
   root.style.setProperty("--kb", `${kb}px`);
-  root.classList.toggle("kb", innerHeight - vv.height > 80);
+  root.classList.toggle("kb", full - vv.height > 80);
   // 見える高さが変わったときだけ合わせ直す（上へ送って読み返しているときに、下へ戻さないため）
   if (vv.height === fitted) return;
   clearTimeout(leaving);
@@ -3429,6 +3572,38 @@ function tellUpdated() {
   if (before && before !== self.APP_VERSION) toast(`にっき ${self.APP_VERSION} に更新しました。`);
 }
 
+/* 枠は、キーボードで動かしているときだけ出す。指で開いた画面でも、最初のボタンに枠が付いて選ばれたように見えるため */
+document.addEventListener("pointerdown", () => document.documentElement.classList.add("touched"), true);
+document.addEventListener("keydown", (e) => { if (e.key === "Tab" || e.key.startsWith("Arrow")) document.documentElement.classList.remove("touched"); }, true);
+
+/* ---------- 読み進めている間は、週の並びをたたむ ---------- */
+
+// 高さを変えると読んでいる所がずれるので、日記の一覧を週の並びの下まで敷いておき、上から切り抜いて見せる（--fold が、たためる高さ）
+let readAt = 0, byHand = false; // 前に見た位置と、いま指で動かしているか
+/** 週の並びを出す。日を選んだときなど */
+function showWeek() {
+  byHand = false;
+  readAt = 0;
+  document.body.classList.remove("reading");
+}
+(() => {
+  const box = $("timeline"), head = document.querySelector("header"), bar = head.querySelector(".bar");
+  const bottom = (x) => x.getBoundingClientRect().bottom;
+  new ResizeObserver(() => document.documentElement.style.setProperty("--fold", `${Math.max(0, Math.round(bottom(head) - bottom(bar)))}px`)).observe(head);
+  for (const type of ["touchmove", "wheel"]) box.addEventListener(type, () => { byHand = true; }, { passive: true });
+  box.addEventListener("scrollend", () => { byHand = false; });
+  box.addEventListener("scroll", () => {
+    const at = Math.max(0, Math.min(box.scrollTop, box.scrollHeight - box.clientHeight)), by = at - readAt; // 端で跳ね返る分は数えない
+    if (at <= 40) document.body.classList.remove("reading");
+    else if (byHand) {
+      if (Math.abs(by) < 14) return; // 指の小さな揺れ
+      document.body.classList.toggle("reading", by > 0);
+    }
+    readAt = at;
+  }, { passive: true });
+  head.addEventListener("focusin", (e) => { if (!bar.contains(e.target)) showWeek(); }); // キーボードで週の並びへ移ったとき
+})();
+
 /* ---------- 起動 ---------- */
 
 /** 古い画面のまま、新しい形で保存された日記を開こうとしたとき。新しい画面を待って、1回だけ開き直す */
@@ -3472,7 +3647,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   // 日付が変わってから開いたら、今日へ進める（ほかの日を見ていたときはそのまま）
   followToday();
-  if (when && draftEmpty() && Date.now() - when.at > 180000) when = clockNow(); // 開いたまま離れていた空の欄
+  if (when && draftEmpty() && ((waiting && !when.picked) || Date.now() - when.at > 180000)) when = clockNow(); // 開いたまま離れていた空の欄
   tidyDraft();
   renderWhen();
   load();

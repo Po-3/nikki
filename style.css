@@ -579,9 +579,9 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 .writing #draft { flex: 0 0 100%; border-radius: 16px; padding: 11px 48px 11px 16px; }
 /* お気に入りの星は、道具の列には入りきらないので、書く欄の右上に重ねる */
 #composer #draft-star { order: 1; align-self: flex-start; margin: 2px 3px 0 -52px; z-index: 1; }
-#composer.writing > .spacer { display: block; order: 4; }
+#composer.writing > .spacer { display: block; order: 3; }
 .writing #draft-when { order: 2; flex: none; gap: 6px; padding: 0; }
-#composer.writing #add-photo { order: 3; margin: 0; }
+#composer.writing #add-photo { order: 4; margin: 0; } /* 「いま」が出たり消えたりしても動かないように、右へ寄せる */
 .writing #draft-hide { order: 6; }
 .writing #send { order: 7; width: 56px; margin-left: auto; border-radius: 22px; }
 #composer .suggest, #composer .tray, #composer .rescue { order: 0; }
@@ -716,9 +716,9 @@ mark { padding: 1px 0; }
 #spot-facts dt { font-size: 13px; }
 #spot-facts dd { font-size: 17px; font-weight: 600; }
 #spot-facts dd small { font-weight: 400; }
-#spot:not(.counting) .count-toggle { display: none; }
+#spot:not(.counting) :is(.count-toggle, #spot-count-done) { display: none; }
 #spot .count-toggle { margin-top: -10px; }
-#spot-count-edit { position: sticky; bottom: 0; background: var(--bg); margin: 0 -14px; color: var(--sub); padding-bottom: env(safe-area-inset-bottom); text-decoration: underline; text-underline-offset: 3px; }
+#spot-count-done { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -1px 0 var(--line); background: var(--card); margin: 0 -14px; padding: 6px 0 calc(6px + env(safe-area-inset-bottom)); color: var(--gold-ink); font-size: 16px; font-weight: 600; }
 
 /* 写真を大きく見る */
 #viewer-count { position: absolute; top: calc(20px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; color: #fff; font-size: 15px; pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -969,3 +969,50 @@ mark { padding: 1px 0; }
 #copying-text .only small { justify-self: end; white-space: nowrap; line-height: calc(1.6em / .76); }
 #copying-text button { display: block; border-radius: 9px; overflow: hidden; background: var(--hole); }
 #copying-text img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
+
+/* ==================== 1.23.0 の見た目 ==================== */
+/* 1枚の写真は、読み込む前から高さを取っておく（あとから伸びると、見せたい日記が下へ押し出される） */
+.entry .photos.one img { aspect-ratio: var(--ratio, auto); }
+
+/* 枠は、キーボードで動かしているときだけ出す */
+.touched :focus-visible:not(input, textarea) { outline: none; }
+
+/* 読み進めている間は、週の並びをたたむ */
+body:is(.month-view, :has(#update:not([hidden]))) { --fold: 0px; } /* カレンダーと、「更新する」の帯が出ているときは、たたまない */
+body:not(.month-view) header { margin-bottom: calc(-1 * var(--fold, 0px)); clip-path: inset(0 0 -12px); transition: clip-path .22s ease-out; }
+body.reading:not(.month-view) header { clip-path: inset(0 0 var(--fold, 0px)); }
+body.reading:not(.month-view) .bar { box-shadow: inset 0 -1px 0 var(--line); }
+body:not(.month-view) #timeline { scroll-padding-top: calc(12px + var(--fold, 0px)); }
+body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(--fold, 0px); height: round(up, var(--fold, 0px), var(--l, 1px)); }
+
+#send:disabled { pointer-events: none; }
+
+/* 直す画面のつまみ */
+#editor { position: fixed; }
+#editor::before { content: ""; position: absolute; top: 6px; left: calc(50% - 18px); width: 36px; height: 4px; border-radius: 2px; background: currentColor; opacity: .22; }
+#editor.settling { transition: transform .2s ease-out; }
+
+/* 書き写し */
+#copying .sheet-head { justify-content: center; gap: 4px; }
+#copying .sheet-head .icon:first-child { margin-right: auto; }
+#copying .sheet-head .icon:last-child { margin-left: auto; }
+#copying-title { flex: none; min-width: 132px; font-variant-numeric: tabular-nums; }
+#copying-text > div { cursor: pointer; }
+#copying-text > .done { opacity: .38; }
+#copying-text > .copied { display: flex; align-items: center; gap: 10px; margin: 8px 0; text-indent: 0; padding: 0; font-size: 13px; color: var(--gold-ink); white-space: nowrap; }
+#copying-text > .copied::before, #copying-text > .copied::after { content: ""; flex: 1; border-top: 2px solid var(--sun); }
+
+/* スポットの絞り込み */
+#spot-kinds { padding-bottom: 0; gap: 6px; }
+#spot-kinds button { padding: 0 14px; }
+#spot-kinds small { margin-left: 4px; }
+#spots-panel .sorts [aria-pressed] { background: none; border-color: transparent; box-shadow: none; padding: 0 8px; color: var(--sub); }
+#spots-panel .sorts [aria-pressed=true] { background: none; color: var(--ink); text-decoration: underline; text-decoration-color: var(--sun); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.pick { position: relative; flex: none; display: flex; align-items: center; margin-left: auto; }
+.pick select { min-height: 40px; padding: 0 34px 0 16px; border: 0; border-radius: 20px; background: var(--fill); color: var(--ink); font: inherit; font-size: 14px; -webkit-appearance: none; appearance: none; }
+.pick svg { position: absolute; right: 10px; width: 18px; height: 18px; color: var(--sub); pointer-events: none; }
+.pick.on select { background: var(--sun); color: var(--sun-ink); font-weight: 600; }
+
+/* スポットの画面 */
+#spot-facts .fix-count { display: block; position: relative; margin: 1px auto 0; font-size: 12px; font-weight: 400; color: var(--gold-ink); text-decoration: underline; text-underline-offset: 3px; }
+#spot-facts .fix-count::after { content: ""; position: absolute; inset: -12px -20px; }
