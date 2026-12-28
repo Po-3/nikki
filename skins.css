@@ -271,6 +271,7 @@
 :root[data-skin=discord] {
   .bar h1 { font-size: 20px; font-weight: 700; }
   #date::before { content: "# "; color: var(--sub); font-weight: 500; }
+  .month-view #date::before { content: none; } /* 年月の左右に矢印があり、# を置く幅が無い */
   .day b { border-radius: 38%; }
   .day.has i { background: var(--ink); width: 8px; height: 4px; border-radius: 2px; }
   #timeline { padding-top: 14px; }

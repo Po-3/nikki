@@ -460,6 +460,30 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 .month-view .bar { padding-left: 4px; }
 .month-view .heading { display: flex; flex-direction: column; align-items: center; }
 #go-today span { padding: 6px 14px; font-weight: 600; }
+#open-copying { height: 52px; }
+#open-copying svg { width: 22px; height: 22px; }
+#open-copying:active { background: var(--soft); }
+#open-copying:disabled { visibility: hidden; }
+.month-view .bar { gap: 0; }
+.month-view #app .bar h1 { font-size: 20px; }
+.month-view .bar :is(#view-prev, #view-next) { width: 36px; }
+/* 狭い画面で、日付が「今日」や右のボタンに押されて欠けないように */
+@media (max-width: 400px) { .month-view #app .bar h1 { font-size: 18px; } }
+@media (max-width: 380px) {
+  .bar, #open-month { gap: 0; }
+  #go-today { padding: 0 2px; }
+  #go-today span { padding: 6px 11px; }
+  :root:not([data-skin=notion]) #app .bar h1 { font-size: 20px; }
+  :root[data-skin=discord] #app .bar h1 { font-size: 18px; }
+  :root .month-view #app .bar h1 { font-size: 16px; }
+  .month-view .bar :is(#view-prev, #view-next) { width: 32px; }
+}
+@media (max-width: 350px) {
+  :root:not([data-skin=notion]) #app .bar h1 { font-size: 16px; }
+  :root[data-skin=discord] #app .bar h1, :root .month-view #app .bar h1 { font-size: 14px; }
+  .month-view #open-month svg { display: none; }
+  #open-copying { padding: 0; font-size: 10px; }
+}
 
 /* 週とカレンダー */
 .weekdays { font-size: 12px; padding: 2px 6px 0; }
@@ -926,9 +950,6 @@ mark { padding: 1px 0; }
 #spot-pref small:empty { display: none; }
 
 /* ---------- 手書きの日記に書き写す ---------- */
-.copy-link { align-self: center; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 2px 0 14px; padding: 0 18px 0 14px; border-radius: 22px; background: var(--card); box-shadow: inset 0 0 0 1px var(--rail); color: var(--ink); font-size: 15px; }
-.copy-link svg { width: 22px; height: 22px; color: var(--sub); }
-.copy-link:active { background: var(--soft); }
 #copying-title { outline: none; }
 /* 時刻を左にそろえ、2行目からは文の頭に合わせる */
 #copying-text > div { padding-left: 2.7em; text-indent: -2.7em; }

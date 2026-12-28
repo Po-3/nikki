@@ -419,7 +419,7 @@ function renderTimeline(addedId) {
     return row;
   }));
   block.classList.toggle("preview", monthView);
-  $("timeline").replaceChildren(...chips, block, ...(monthView ? [] : [copyLink(), ...pastCard(false), dayPager()]));
+  $("timeline").replaceChildren(...chips, block, ...(monthView ? [] : [...pastCard(false), dayPager()]));
   if (monthView) {
     const all = button("text", "", () => setMonthView(false));
     all.textContent = list.length > shown.length ? `この日の日記をすべて見る（ほか${list.length - shown.length}件）` : "この日の日記を開く";
@@ -439,6 +439,9 @@ function draw(addedId) {
   $("date").replaceChildren(...(monthView ? [`${fromKey(selected).getFullYear()}年${fromKey(selected).getMonth() + 1}月`] : [...(year ? [el("small", "", year)] : []), day]));
   $("day-note").replaceChildren(...dayNote());
   $("go-today").hidden = today;
+  // 書いていない日と、1か月の一覧（どの日のことか分からない）では見えなくする。場所は空けておき、日を変えても見出しがずれないようにする
+  $("open-copying").disabled = (monthView && monthList) || !entries.some((e) => e.date === selected);
+  $("open-copying").setAttribute("aria-label", `日記をつなげて見る${monthView ? `（${dayText(selected)}）` : ""}`);
   // ほかの日を見ているときは、その日に書くことが分かるようにする
   renderWhen();
   $("draft").placeholder = today ? hello() : `${fromKey(selected).getMonth() + 1}月${fromKey(selected).getDate()}日に書く`;
@@ -2237,13 +2240,7 @@ for (const [id, n] of [["prev", -1], ["next", 1]]) $(`sameday-${id}`).addEventLi
 /* ---------- 手書きの日記に書き写す ---------- */
 
 let copyDay = "", copyTop = 0; // 開いている日と、読んでいた位置。写真を見に戻っても、続きから書けるように
-/** 1日の終わりに出すボタン */
-function copyLink() {
-  const b = button("copy-link", "", () => openCopying(selected));
-  b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12.500 20H6.500a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M8 7.500h7M8 11.500h4M13.500 17.500l6-6 2 2-6 6-2.700.700z"/></svg>';
-  b.append("手書き用につなげて見る");
-  return b;
-}
+$("open-copying").addEventListener("click", () => openCopying(selected));
 const OWN_TIME = /^(?:AM|PM)?\s*[\d０-９]{1,2}(?:[:：][\d０-９]{2}|時[\d０-９]{1,2}分)\s*/i;
 /** その日の文を、朝から順に1件1行で並べる。時刻は左にそろえる。書いたことばは変えず、文の中の改行だけ空きに替える（長いURLはサイトの名前にする）。
     写真も、その時刻の所に小さく挟む。文に書いていないこと（買った駅弁など）を、書き忘れないように */
