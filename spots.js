@@ -110,13 +110,26 @@ function writtenIn(entries) {
   return written.map;
 }
 
-/** 訪れた日（新しい順）。同じ日に何度書いても1回。先の予定と「数えない」にしたものは除く */
-export function visitDays(spot, entries, today) {
-  const days = new Set();
+/**
+ * 訪問（新しい順）。1回分は、行った日の並び（新しい順）。同じ日に何度書いても1回。
+ * 同じ「まとめ」の中なら、何日に分かれても1回（道の駅に着いて車中泊し、次の日に出発したときなど）。
+ * 先の予定と「数えない」にしたものは除く。tripOf は、日記の入っているまとめを返す（なければ undefined）
+ */
+export function visitsTo(spot, entries, today, tripOf) {
+  const days = new Map(); // 行った日 → まとめ
   for (const e of writtenIn(entries).get(spot.id) ?? []) {
-    if (e.date <= today && !spot.excluded.includes(e.id)) days.add(e.date);
+    if (e.date > today || spot.excluded.includes(e.id)) continue;
+    const trip = tripOf(e), other = days.get(e.date);
+    // 出発の前や帰宅のあとにも書いた日は、まとめのほうに入れる。1日に2つのまとめがあれば、先に始まったほう
+    if (!other || (trip && trip.start < other.start)) days.set(e.date, trip);
   }
-  return [...days].sort().reverse();
+  const visits = new Map();
+  for (const [day, trip] of [...days].sort(([a], [b]) => b.localeCompare(a))) {
+    const key = trip?.id ?? day;
+    if (!visits.has(key)) visits.set(key, []);
+    visits.get(key).push(day);
+  }
+  return [...visits.values()];
 }
 
 const STOP = "\\s@＠、。，．,!！?？()（）「」『』【】\\[\\]/:：;；\"'…";

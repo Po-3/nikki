@@ -7,7 +7,7 @@ import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./sto
 import { guard, keepKeyboard } from "./rescue.js";
 import * as typoCheck from "./typos.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
-import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
+import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitsTo, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
@@ -1501,6 +1501,15 @@ const rangeText = (t) => {
 /** 出発・帰宅の時刻が決めてあれば、その前後の日記は含めない */
 const inTrip = (t, e) => t.start <= e.date && e.date <= t.end &&
   !(t.startTime && e.date === t.start && timeOf(e) < t.startTime) && !(t.endTime && e.date === t.end && timeOf(e) > t.endTime);
+/** 日記の入っているまとめ。期間が重なっていれば、先に始まったほう（同じ日に始まったら、長いほう） */
+let tripsBy = {};
+function tripOf(e) {
+  if (tripsBy.trips !== trips) tripsBy = { trips, list: trips.toSorted((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end)), found: new WeakMap() };
+  if (!tripsBy.found.has(e)) tripsBy.found.set(e, tripsBy.list.find((t) => inTrip(t, e)));
+  return tripsBy.found.get(e);
+}
+/** スポットへの訪問（新しい順）。1回分は、行った日の並び（新しい順） */
+const visitsOf = (spot) => visitsTo(spot, entries, todayKey(), tripOf);
 /** 一覧に付けるラベル。まとめに入っている日記はまとめの名前、ふだんの日記は「日記」 */
 const whereTags = (e) => {
   const inTrips = trips.filter((t) => inTrip(t, e)).map((t) => ["in-trip", t.title]);
@@ -2382,8 +2391,8 @@ function announceSpots(entry, added) {
   }
   const spot = spotsIn(entry)[0]?.spot;
   if (!spot || entry.date > todayKey()) return;
-  const days = visitDays(spot, entries, todayKey());
-  if (days.length > 1 && days[0] === entry.date) toast(`${spot.name}は${days.length}回目。前回は${formatDate(days[1])}`, "見る", () => openSpot(spot.id));
+  const visits = visitsOf(spot);
+  if (visits.length > 1 && visits[0][0] === entry.date) toast(`${spot.name}は${visits.length}回目。前回は${formatDate(visits[1][0])}`, "見る", () => openSpot(spot.id));
 }
 
 /** 「@」を打っている間、登録済みの名前と「登録」を出す */
@@ -2394,7 +2403,6 @@ function suggestSpots(area, box) {
     updateSpots();
     const query = tag.query.trim();
     const words = toWords(query);
-    const today = todayKey();
     const choose = (name) => {
       area.setRangeText(name, tag.start, area.selectionStart, "end");
       area.dispatchEvent(new Event("input"));
@@ -2402,7 +2410,7 @@ function suggestSpots(area, box) {
     };
     const items = spots
       .filter((s) => !words.length || [s.name, ...s.aliases].some((n) => matches(n, words)))
-      .map((s) => ({ s, last: visitDays(s, entries, today)[0] ?? "" }))
+      .map((s) => ({ s, last: visitsOf(s)[0]?.[0] ?? "" }))
       .sort((a, b) => b.last.localeCompare(a.last))
       .slice(0, 12)
       .map(({ s }) => {
@@ -2453,32 +2461,31 @@ function renderSpotFilters(all) {
   return there;
 }
 function renderSpots() {
-  const today = todayKey();
   const words = unitWords();
   const candidates = bySpot(words.length ? entries.filter((e) => hasAny(e.text, words)).sort(inOrder) : []);
   const all = spots
     .map((s) => ({ s, found: words.length ? searchUnit([s.name, ...s.aliases], candidates.get(s.id) ?? [], words) : undefined }))
     .filter((x) => x.found !== null)
-    .map((x) => ({ ...x, days: visitDays(x.s, entries, today) }));
+    .map((x) => ({ ...x, visits: visitsOf(x.s) })).map((x) => ({ ...x, last: x.visits[0]?.[0] ?? "" }));
   const kinds = renderSpotFilters(all);
   const list = kinds.filter(({ s }) => !spotKind || kindOf(s) === spotKind);
-  const recent = (a, b) => (b.days[0] ?? "").localeCompare(a.days[0] ?? "") || a.s.name.localeCompare(b.s.name, "ja");
-  const order = spotSort === "recent" ? recent : (a, b) => b.days.length - a.days.length || recent(a, b);
+  const recent = (a, b) => b.last.localeCompare(a.last) || a.s.name.localeCompare(b.s.name, "ja");
+  const order = spotSort === "recent" ? recent : (a, b) => b.visits.length - a.visits.length || recent(a, b);
   list.sort((a, b) => namedFirst(a, b) || order(a, b));
   $("sort-recent").setAttribute("aria-pressed", spotSort === "recent");
   $("sort-count").setAttribute("aria-pressed", spotSort === "count");
   const faces = new Map(); // スポット → いちばん新しい写真
   for (const e of entries.filter((x) => x.photos.length).sort(inOrder)) for (const x of spotsIn(e)) faces.set(x.spot.id, e.photos[0]);
-  $("spot-list").replaceChildren(...(list.length ? list.map(({ s, days, found }) => {
+  $("spot-list").replaceChildren(...(list.length ? list.map(({ s, visits, last, found }) => {
     const row = button("trip-row spot", "", () => { openSpot(s.id); showHits($("spot-days"), words); });
     const box = el("div", "", s.name);
-    box.append(el("small", "", [areaOf(s), days.length ? `前回 ${formatDate(days[0])}` : "まだ訪れていません"].filter(Boolean).join("・")));
+    box.append(el("small", "", [areaOf(s), last ? `前回 ${formatDate(last)}` : "まだ訪れていません"].filter(Boolean).join("・")));
     if (found?.hits.length && !found.named) box.append(hitNote(found));
     const face = faces.get(s.id);
     const pic = el("span", "spot-face");
     if (face) pic.append(thumbImage(face)); else pic.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 21s-6.500-5.700-6.500-11a6.500 6.500 0 0 1 13 0c0 5.300-6.500 11-6.500 11z"/><circle cx="12" cy="10" r="2.300"/></svg>';
     row.prepend(pic);
-    row.append(box, el("b", "", `${days.length}回`));
+    row.append(box, el("b", "", `${visits.length}回`));
     return row;
   }) : [el("p", "", words.length ? "当てはまるスポットはありません。" : "日記に駅・公園・お店などの名前を書くと、自動でここに並びます。「@箱根湯本駅」のように書けば、どんな名前でも登録できます。")]));
   return list.length;
@@ -2491,7 +2498,7 @@ function renderSpot() {
   const spot = spots.find((s) => s.id === spotId);
   if (!spot) return $("spot").close();
   const today = todayKey();
-  const days = visitDays(spot, entries, today);
+  const visits = visitsOf(spot), days = visits.flat().sort().reverse();
   $("spot-title").textContent = spot.name;
   $("spot-auto").hidden = !spot.auto;
   const fact = (label, value, note) => {
@@ -2503,7 +2510,7 @@ function renderSpot() {
   };
   const ago = days.length ? dayNumber(days[0], today) - 1 : 0;
   $("spot-facts").replaceChildren(
-    fact("訪れた回数", `${days.length}回`),
+    fact("訪れた回数", `${visits.length}回`),
     fact("はじめて", days.length ? shortDate(days.at(-1)) : "—"),
     fact("前回", days.length ? shortDate(days[0]) : "—", days.length ? (ago ? `${ago}日前` : "今日") : ""));
   renderSpotPref(spot);
@@ -2520,7 +2527,7 @@ function renderSpot() {
       day = e.date;
       const heading = button("trip-day", "", () => goToDay(e.date));
       heading.textContent = formatDate(day);
-      const nth = days.length - days.indexOf(day);
+      const nth = visits.length - visits.findIndex((v) => v.includes(day)); // 同じまとめの日は、同じ回になる
       heading.append(el("small", "", days.includes(day) ? `${nth}回目` : day > today ? "これから" : "数えない"));
       nodes.push(heading);
     }
@@ -2979,8 +2986,8 @@ function renderYearPage() {
   const y = yearOpen, today = todayKey();
   const list = entries.filter((e) => e.date.startsWith(y) && e.date <= today).sort(inOrder);
   const tripsIn = trips.filter((t) => t.start.startsWith(y) && t.start <= today).sort((a, b) => a.start.localeCompare(b.start));
-  const visits = spots.map((s) => ({ s, days: visitDays(s, entries, today) }))
-    .map(({ s, days }) => ({ s, now: days.filter((d) => d.startsWith(y)).length, first: days.at(-1) })).filter((x) => x.now);
+  const visits = spots.map((s) => ({ s, visits: visitsOf(s) }))
+    .map(({ s, visits }) => ({ s, now: visits.filter((v) => v.some((d) => d.startsWith(y))).length, first: visits.flat().sort()[0] })).filter((x) => x.now);
   $("year-title").textContent = `${y}年`;
   $("year-prev").disabled = !entries.some((e) => e.date < y);
   $("year-next").disabled = y >= today.slice(0, 4);
@@ -3268,7 +3275,7 @@ function renderSearchStart() {
     return [el("h3", "year", title), row];
   };
   const today = todayKey();
-  const often = spots.map((s) => [s.name, visitDays(s, entries, today).length]).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name]) => name);
+  const often = spots.map((s) => [s.name, visitsOf(s).length]).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name]) => name);
   const names = [...trips].sort((a, b) => b.start.localeCompare(a.start)).slice(0, 4).map((t) => t.title);
   const [y, m, d] = today.split("-").map(Number), before = recentWords();
   const examples = [`${m}/${d}`, `${y - 1}年${m}月`, ...recentPrefs().filter((p) => !before.includes(p)).slice(0, innerWidth < 380 ? 1 : 2)]; // 1行に収まる分だけ
@@ -3404,7 +3411,7 @@ function renderSearch() {
   let month;
   const jump = el("div", "chips");
   jump.append(...foundTrips.map((t) => { const b = button("trip", "", () => { keepWord(); openTrip(t.id); }); b.textContent = t.title; return b; }),
-    ...foundSpots.map((s) => { const b = button("place", "", () => { keepWord(); openSpot(s.id); }); b.append(s.name, el("small", "", `${visitDays(s, entries, todayKey()).length}回`)); return b; }));
+    ...foundSpots.map((s) => { const b = button("place", "", () => { keepWord(); openSpot(s.id); }); b.append(s.name, el("small", "", `${visitsOf(s).length}回`)); return b; }));
   const rows = (list) => list.flatMap((e) => {
     const onDay = days.length && days.some(([, on]) => on(e.date));
     const note = el("span");
