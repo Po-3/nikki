@@ -28,7 +28,7 @@ let trips = [];            // まとめ { id, title, start, end, cover: 表紙�
 let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
 let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
 let selected = todayKey(); // 表示している日
-let lastToday = selected;
+let lastToday = selected; // 「今日」として見ていた日。日付が変わったことに気づくために使う
 let loaded = false;        // 保存してある日記を読み終えたか
 let yearShown = 0;         // 月を選ぶ画面に出している年
 let editingId = null;
@@ -493,6 +493,7 @@ $("view-next").addEventListener("click", () => select(shiftMonth(selected, 1)));
 
 function select(key) {
   selected = key;
+  lastToday = todayKey(); // 日付が変わったあとに自分で選んだ日は、前の日でもそのまま開いておく
   render();
   toLatest();
 }
@@ -753,6 +754,22 @@ function setDraftStar(on) {
 const dropDraftStar = () => { if (draftStar && draftEmpty() && !choosing && !$("sorter").open) setDraftStar(false); };
 const clockNow = () => ({ day: todayKey(), time: nowTime(), at: Date.now(), on: selected }); // on は、開いていた日
 
+/** 今日を開いたまま日付が変わっていたら、今日へ進めて true を返す（ほかの日を見ていたときはそのまま） */
+function followToday() {
+  const from = lastToday, today = todayKey();
+  lastToday = today;
+  if (today === from || selected !== from) return false;
+  selected = today;
+  if (when?.on === from) when.on = today;
+  return true;
+}
+/** 書くときに呼ぶ。開いたまま0時を過ぎて書いた日記が、前の日の0時台に入らないようにする。読んでいるだけのときは、勝手にめくらない */
+function turnPage() {
+  if (!followToday()) return;
+  render();
+  toLatest();
+}
+
 /** いまの下書きが入る日と時刻。自分で選んだ時刻、文の先頭に書いた時刻、入力欄を押した時刻の順に使う */
 function draftPlace() {
   const w = when ?? clockNow();
@@ -762,7 +779,8 @@ function draftPlace() {
   if (selected !== todayKey()) return { date: selected, time };
   // 日付が変わったあとの夜中に「23:50 到着」と書いたら、前の日の夜のこと
   if (chosen && nowTime() < "04:00" && chosen >= "18:00") return { date: addDays(todayKey(), -1), time };
-  return { date: chosen ? todayKey() : w.day, time };
+  // 書いている途中で日付が変わったときは、いまより先の時刻なら、書き始めた日のこと
+  return { date: chosen && !(w.day < todayKey() && chosen > nowTime()) ? todayKey() : w.day, time };
 }
 
 const APART = 10; // 文に書いた時刻といまが、この分数より離れていたら、どちらで残すかを選べるようにする
@@ -814,6 +832,7 @@ function renderWhen(fold = false) {
 function startWriting() {
   choosing = false;
   clearTimeout(leaving); // 閉じてすぐ押し直したとき
+  turnPage();
   if (!when) dropDraftStar();
   if (!when || (draftEmpty() && (!when.picked || when.over))) when = clockNow();
   when.on = selected;
@@ -887,6 +906,7 @@ timeBox.addEventListener("keydown", (e) => {
   $("draft").focus();
 });
 $("when-now").addEventListener("click", () => {
+  turnPage();
   const other = otherTime();
   if (other && !other.now) when = { ...when, picked: undefined, over: false }; // 文に書いた時刻へ戻す
   else {
@@ -899,7 +919,7 @@ $("when-now").addEventListener("click", () => {
   keepDraft();
 });
 keepKeyboard($("when-now"));
-setInterval(() => { if (when && !document.hidden) renderWhen(); }, 15000);
+setInterval(() => { if (when && !document.hidden) { turnPage(); renderWhen(); } }, 15000);
 
 /**
  * 書く欄は、文に合わせて伸びる。キーボードの上に見えている所いっぱいまで来たら、書き終えた行から上へ隠れていく。
@@ -971,6 +991,7 @@ function keepDraft() {
 }
 
 $("draft").addEventListener("input", () => {
+  turnPage();
   if (!when) when = clockNow();
   renderWhen();
   fitDraft();
@@ -995,6 +1016,7 @@ $("composer").addEventListener("submit", async (e) => {
   const text = raw.trim();
   const photos = draftPhotos.list;
   if ((!text && !photos.length) || sending || addingPhotos) return;
+  turnPage();
   if (document.activeElement === timeBox && timeBox.value !== timeBefore) takeTypedTime();
   sending = true;
   const now = Date.now();
@@ -2561,6 +2583,7 @@ let sorting = null;
  */
 async function sortOrAdd(tray, files) {
   if (tray !== draftPhotos || tray.list.length) return addPhotosTo(tray, files);
+  turnPage();
   const blank = draftEmpty(), place = draftPlace();
   const { groups, unknown } = await groupByTaken(files, { date: todayKey(), time: nowTime() });
   if (groups.length < 2 || !blank) {
@@ -3448,9 +3471,7 @@ async function load() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   // 日付が変わってから開いたら、今日へ進める（ほかの日を見ていたときはそのまま）
-  const today = todayKey();
-  if (today !== lastToday && selected === lastToday) selected = today;
-  lastToday = today;
+  followToday();
   if (when && draftEmpty() && Date.now() - when.at > 180000) when = clockNow(); // 開いたまま離れていた空の欄
   tidyDraft();
   renderWhen();
