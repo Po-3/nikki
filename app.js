@@ -664,8 +664,10 @@ const NEAR_PHOTOS = 2;  // 見ている写真の前後、この枚数まで先�
 const FRAMES = 14;      // 写真の枠を、前後にこの枚数ずつ用意しておく
 const FAR_PHOTOS = 8;   // これより離れた写真は、手放して軽くする
 
-/** run は、横にめくって続けて見られる写真の並び。渡さなければ、その日記の写真だけ */
-async function openViewer(entry, index, run) {
+/** run は、横にめくって続けて見られる写真の並び。渡さなければ、その日記の写真だけ。
+    出すのは写真だけ。日記が見えていない所から開くときは linked にして、その日記へ行くボタンと星も出す */
+async function openViewer(entry, index, run, linked = false) {
+  $("viewer").classList.toggle("linked", linked);
   run ??= entry.photos.map((_, i) => [entry, i]);
   const photos = run.map(([e, i]) => e.photos[i]);
   index = Math.max(0, run.findIndex(([e, i]) => e.id === entry.id && i === index));
@@ -707,12 +709,11 @@ async function openViewer(entry, index, run) {
     show(i, photo.full ?? photo.thumb);
     if (!photo.full) { small.add(i); enlarge(i); }
   };
-  /** i 枚目を見せる。日記の文・星・行き先も、その写真の日記に合わせる */
+  /** i 枚目を見せる。星と行き先も、その写真の日記に合わせる */
   const turnTo = async (i) => {
     if (i === current) return;
     current = i;
     const e = entries.find((x) => x.id === run[i][0].id) ?? run[i][0];
-    $("viewer-text").textContent = brief(e.text);
     showStar($("viewer-star"), e);
     $("viewer-go").textContent = `${formatDate(e.date)} ${timeOf(e)}`;
     $("viewer-go").onclick = () => { $("viewer").close(); goToEntry(e); };
@@ -1709,7 +1710,7 @@ function renderPhotos() {
     head.append(el("small", "", `${photoCount(inside)}枚`));
     const grid = el("div", "wall");
     grid.append(...inside.flatMap((e) => e.photos.map((p, i) => {
-      const b = button("", `${formatDate(e.date)}の写真`, () => openViewer(e, i, run));
+      const b = button("", `${formatDate(e.date)}の写真`, () => openViewer(e, i, run, true));
       b.append(thumbImage(p));
       return b;
     })));
@@ -3089,7 +3090,7 @@ function memoryCard() {
   });
   next.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h3.5c5 0 4 10 9.5 10h3M4 17h3.5c1.8 0 2.8-1.3 3.6-3M13.5 9.5c.8-1.5 1.8-2.5 3.5-2.5h3M17.5 4l3 3-3 3M17.5 14l3 3-3 3"/></svg>';
   next.append("ほかの思い出");
-  const open = button("memory-open", `${formatDate(e.date)}の写真`, () => openViewer(e, 0));
+  const open = button("memory-open", `${formatDate(e.date)}の写真`, () => openViewer(e, 0, undefined, true));
   const pic = el("span", "pic"), when = el("span", "when");
   pic.append(thumbImage(e.photos[0]));
   when.append(el("small", "", `${d.getFullYear()}年`), el("b", "", `${d.getMonth() + 1}/${d.getDate()}`), el("small", "", `${WEEKDAYS[d.getDay()]}曜日`));

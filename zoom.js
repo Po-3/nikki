@@ -19,7 +19,7 @@ export function photoZoom(track) {
     return size * scale <= frame ? (frame - frame * scale) / 2 : Math.min(-edge * scale, Math.max(frame - (edge + size) * scale, at));
   };
   const draw = () => {
-    const w = track.clientWidth, h = track.clientHeight;
+    const w = track.clientWidth, h = track.clientHeight - parseFloat(getComputedStyle(img).paddingBottom); // 日記へ行くボタンの分は空けてある
     const fit = Math.min(w / (img.naturalWidth || w), h / (img.naturalHeight || h));
     x = keepIn(x, w, (img.naturalWidth || w) * fit);
     y = keepIn(y, h, (img.naturalHeight || h) * fit);

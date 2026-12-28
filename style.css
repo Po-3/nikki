@@ -724,11 +724,12 @@ mark { padding: 1px 0; }
 
 /* 写真を大きく見る */
 #viewer-count { position: absolute; top: calc(20px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; color: #fff; font-size: 15px; pointer-events: none; font-variant-numeric: tabular-nums; }
-#viewer-info { position: absolute; inset: auto 0 0; padding: 44px 20px calc(20px + env(safe-area-inset-bottom)); color: #fff; background: linear-gradient(transparent, rgb(0 0 0 / .72)); pointer-events: none; }
-#viewer-text { font-size: 16px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+#viewer-info { position: absolute; inset: auto 0 0; padding: 0 20px calc(8px + env(safe-area-inset-bottom)); pointer-events: none; }
+#viewer:not(.linked) :is(#viewer-info, #viewer-star) { display: none; }
+#viewer.linked #viewer-track img { padding-bottom: calc(56px + env(safe-area-inset-bottom)); } /* 日記へ行くボタンに、写真が重ならないように */
 #viewer-go { min-height: 44px; margin-top: 2px; font-size: 14px; color: #f3d28b; pointer-events: auto; font-variant-numeric: tabular-nums; }
 #viewer-go::after { content: " の日記へ ›"; }
-#viewer:has(#viewer-note:not(:empty)) #viewer-note { bottom: 150px; }
+#viewer.linked #viewer-note { bottom: calc(64px + env(safe-area-inset-bottom)); }
 
 /* 見た目 */
 #look-page .tabs { margin: 0 0 4px; }
@@ -841,7 +842,7 @@ mark { padding: 1px 0; }
 /* Android に入っている明朝は、書体の一覧に名前で出てこないことがあるので、端末の中から名指しで探す（通信はしない） */
 @font-face { font-family: "nikki-mincho"; src: local("Noto Serif CJK JP"), local("Noto Serif CJK JP Regular"), local("NotoSerifCJKjp-Regular"), local("Noto Serif JP"), local("NotoSerifJP-Regular"); }
 :root { --mincho: "Hiragino Mincho ProN", "nikki-mincho", "Yu Mincho", serif; }
-:root[data-face=mincho] :is(.entry .words, .past-card p, .same p, .strip q, .strip small, .day-row .gist, .memory p, .result p, #viewer-text, #copying-text, #draft, #edit-text, .shot textarea, #trip-cover strong, .album strong) { font-family: var(--mincho); }
+:root[data-face=mincho] :is(.entry .words, .past-card p, .same p, .strip q, .strip small, .day-row .gist, .memory p, .result p, #copying-text, #draft, #edit-text, .shot textarea, #trip-cover strong, .album strong) { font-family: var(--mincho); }
 :root[data-face=mincho] .same p small { font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
 :root[data-lead=wide] .lay-standard .entry .words { padding-block: 12px; }
 :root[data-lead=wide] .lay-standard .entry .time { padding-top: 17px; }
