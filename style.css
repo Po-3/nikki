@@ -710,6 +710,8 @@ mark { padding: 1px 0; }
 
 /* ----- 仕上げ ----- */
 .empty { white-space: pre-line; }
+.empty.waiting { animation: wait .3s .5s both; } /* すぐに開いたときは、ちらつかせない */
+@keyframes wait { from { opacity: 0; } }
 #draft-time { width: 3.15em; }
 .words, .past-card p, .result p, #viewer-text { word-break: auto-phrase; }
 .photos.one { width: 100%; }

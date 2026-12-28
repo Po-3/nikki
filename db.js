@@ -49,6 +49,101 @@ export const onChange = (fn) => { changed = fn; };
 export const isTracking = () => { try { return !!localStorage.getItem(TRACK_KEY); } catch { return false; } };
 const note = (tx, store, id, at, removed) => tx.objectStore("outbox").put({ key: `${store}:${id}`, store, id, at, removed });
 
+/* ---------- 日記をまとめた控え（iPhone・iPad・Safari） ---------- */
+
+// WebKit は、写真の入ったデータベースから日記を1件読むたびに、写真の一覧を全部見直す。日記2.6万件・写真6千枚だと、全部を読むのに2秒かかる。
+// そこで、全部の日記を1件にまとめた控え（pack）を置き、起動のときはそれを読む。元になるのは、いままでどおり entries。
+// 控えを作ったあとに変えた日記は、保存と同時に「late:」の印へ id を残し、読むときにそこだけ entries の中身に差し替える
+const PACKED = /Apple/.test(navigator.vendor ?? "");
+const LATES = IDBKeyRange.bound("late:", "late;");
+const [FOLD, TOO_MANY] = [200, 2000]; // 印がこれだけたまったら控えに混ぜる／控えを使わず全部を読み直す
+const withPack = (stores, use) => (PACKED && use ? [...stores, "sync"] : stores);
+const late = (tx, ids) => { if (PACKED && ids.length) tx.objectStore("sync").put({ id: `late:${Date.now()}-${Math.random().toString(36).slice(2)}`, ids }); };
+const lateIds = (marks) => new Set(marks.flatMap((m) => m.ids));
+let writes = 0; // 日記・まとめ・スポットを書いた回数。読んでいる間に変わったかを見分ける
+let wipes = 0;  // 控えごと消した回数
+export const writeCount = () => writes;
+
+/** 控えに、あとから変えた分を当てたもの。並びは entries から読んだときと同じ id の順。控えが使えなければ null */
+function readPack(tx, max) {
+  const box = tx.objectStore("sync"), pack = box.get("pack"), marks = box.getAll(LATES), now = new Map();
+  let ids = null;
+  marks.onsuccess = () => {
+    if (!pack.result) return;
+    ids = lateIds(marks.result);
+    if (ids.size > max) { ids = null; return; }
+    for (const id of ids) { const e = tx.objectStore("entries").get(id); e.onsuccess = () => now.set(id, e.result); }
+  };
+  return () => {
+    if (!ids) return null;
+    if (!ids.size) return pack.result.value;
+    return [...pack.result.value.filter((e) => !ids.has(e.id)), ...[...now.values()].filter(Boolean)].sort((a, b) => (a.id < b.id ? -1 : 1));
+  };
+}
+
+/** すべての日記 */
+export async function getEntries() {
+  if (!PACKED) return getAll("entries");
+  const quick = await run(["entries", "sync"], "readonly", (tx) => readPack(tx, TOO_MANY));
+  if (quick) return quick;
+  const wiped = wipes;
+  const { all, seen } = await run(["entries", "sync"], "readonly", (tx) => {
+    const e = tx.objectStore("entries").getAll(), k = tx.objectStore("sync").getAllKeys(LATES);
+    return () => ({ all: e.result, seen: k.result });
+  });
+  // 次からのために控えを作る（待たない）。消すのは、読んだときにあった印だけ
+  run(["sync"], "readwrite", (tx) => {
+    if (wiped !== wipes) return;
+    tx.objectStore("sync").put({ id: "pack", value: all });
+    seen.forEach((k) => tx.objectStore("sync").delete(k));
+  }).catch(console.error);
+  return all;
+}
+
+/**
+ * 控えが元の日記と同じかを確かめる。{ all: 元の日記, wrong: 食い違っていたので控えを捨てた }。
+ * 時間がかかる間もほかの読み書きが進むように、少しずつ読む。その間に変わった日記には印が付くので、あとで見る印と合わせれば取り違えない
+ */
+export async function checkEntries() {
+  if (!PACKED) return { all: [], wrong: false };
+  const all = [];
+  for (let part, after; !part || part.length === 500; after = part.at(-1)?.id) {
+    part = await run("entries", "readonly", (tx) => tx.objectStore("entries").getAll(after && IDBKeyRange.lowerBound(after, true), 500));
+    all.push(...part);
+  }
+  const { pack, ids } = await run("sync", "readonly", (tx) => {
+    const p = tx.objectStore("sync").get("pack"), m = tx.objectStore("sync").getAll(LATES);
+    return () => ({ pack: p.result?.value, ids: lateIds(m.result) });
+  });
+  if (!pack) return { all, wrong: false };
+  const kept = new Map(pack.filter((e) => !ids.has(e.id)).map((e) => [e.id, e])), real = all.filter((e) => !ids.has(e.id));
+  if (real.length !== kept.size || real.some((e) => JSON.stringify(e) !== JSON.stringify(kept.get(e.id)))) {
+    await run("sync", "readwrite", (tx) => tx.objectStore("sync").delete("pack"));
+    return { all, wrong: true };
+  }
+  if (ids.size > FOLD) await foldLates();
+  return { all, wrong: false };
+}
+
+/** たまった印の分を控えに混ぜて、印を消す */
+const foldLates = () => run(["entries", "sync"], "readwrite", (tx) => {
+  const box = tx.objectStore("sync"), pack = box.get("pack"), marks = box.getAll(LATES), now = new Map();
+  marks.onsuccess = () => {
+    const ids = lateIds(marks.result);
+    let left = ids.size;
+    if (!pack.result || !left) return;
+    for (const id of ids) {
+      const e = tx.objectStore("entries").get(id);
+      e.onsuccess = () => {
+        if (e.result) now.set(id, e.result);
+        if (--left) return;
+        box.put({ id: "pack", value: [...pack.result.value.filter((x) => !ids.has(x.id)), ...now.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) });
+        for (const m of marks.result) box.delete(m.id);
+      };
+    }
+  };
+});
+
 export const getAll = (store) => run(store, "readonly", (tx) => tx.objectStore(store).getAll());
 export const getKeys = (store) => run(store, "readonly", (tx) => tx.objectStore(store).getAllKeys());
 export const get = (store, id) => run(store, "readonly", (tx) => tx.objectStore(store).get(id));
@@ -57,7 +152,9 @@ export const count = (store) => run(store, "readonly", (tx) => tx.objectStore(st
 /** まとめて保存する。{ entries: [...], spots: [...] } のように渡す。gone の日記は同時に消す。どれかで失敗したら全部なかったことになる */
 export async function putAll(groups, gone = []) {
   const tracked = isTracking();
-  await run([...Object.keys(groups), "outbox"], "readwrite", (tx) => {
+  const ids = [...(groups.entries ?? []), ...gone].map((x) => x.id);
+  await run(withPack([...Object.keys(groups), "outbox"], ids.length), "readwrite", (tx) => {
+    late(tx, ids);
     for (const [store, items] of Object.entries(groups)) {
       for (const x of items) {
         tx.objectStore(store).put(x);
@@ -69,6 +166,7 @@ export async function putAll(groups, gone = []) {
       if (tracked) note(tx, "entries", x.id, Math.max(Date.now(), x.updatedAt + 1), true);
     }
   });
+  if (gone.length || Object.keys(groups).some((s) => ITEM_STORES.includes(s))) writes++;
   // 写真だけのときは知らせない。古い写真を次々に受け取っている間、日記を送るのがずっと先のばしになるため
   if (tracked && (gone.length || Object.keys(groups).some((s) => ITEM_STORES.includes(s)))) changed();
 }
@@ -76,7 +174,8 @@ export const put = (store, item) => putAll({ [store]: [item] });
 
 export async function remove(store, id) {
   const tracked = isTracking() && ITEM_STORES.includes(store);
-  await run([store, "outbox"], "readwrite", (tx) => {
+  await run(withPack([store, "outbox"], store === "entries"), "readwrite", (tx) => {
+    if (store === "entries") late(tx, [id]);
     const old = tx.objectStore(store).get(id);
     old.onsuccess = () => {
       tx.objectStore(store).delete(id);
@@ -84,6 +183,7 @@ export async function remove(store, id) {
       if (tracked) note(tx, store, id, Math.max(Date.now(), (old.result?.updatedAt ?? 0) + 1), true);
     };
   });
+  if (ITEM_STORES.includes(store)) writes++;
   if (tracked) changed();
 }
 
@@ -106,7 +206,7 @@ export const keepFull = (id, full) => run("photos", "readwrite", (tx) => {
 
 export const getSync = async (id) => (await get("sync", id))?.value;
 export const setSync = (id, value) => run("sync", "readwrite", (tx) => tx.objectStore("sync").put({ id, value }));
-export const clearSync = () => run(["sync", "outbox"], "readwrite", (tx) => { tx.objectStore("sync").clear(); tx.objectStore("outbox").clear(); });
+export const clearSync = () => run(["sync", "outbox"], "readwrite", (tx) => { wipes++; tx.objectStore("sync").clear(); tx.objectStore("outbox").clear(); });
 export const removeSync = (ids) => run("sync", "readwrite", (tx) => { ids.forEach((id) => tx.objectStore("sync").delete(id)); });
 
 /** 送り終えた控えを外す。送っている間にまた変えたものは残す */
@@ -122,8 +222,9 @@ export const sent = (items) => run("outbox", "readwrite", (tx) => {
  * クラウドから来たものを、端末の中と突き合わせて書く。あとから変えたほうが勝つ。変わった件数を返す。
  * rows: [{ store, id, at, removed, item }]。first なら、端末にしか無いものを全部「まだ送っていない」に足す
  */
-export const applyRemote = (rows, first) => run([...ITEM_STORES, "outbox"], "readwrite", (tx) => {
+export const applyRemote = (rows, first) => run(withPack([...ITEM_STORES, "outbox"], true), "readwrite", (tx) => {
   let n = 0;
+  const touched = [];
   const box = tx.objectStore("outbox");
   for (const r of rows) {
     const store = tx.objectStore(r.store);
@@ -132,12 +233,15 @@ export const applyRemote = (rows, first) => run([...ITEM_STORES, "outbox"], "rea
     ob.onsuccess = () => {
       const mine = ob.result?.removed ? ob.result.at : cur.result?.updatedAt ?? -1;
       if (r.at > mine || (r.at === mine && !ob.result && !r.removed)) {
+        const before = n;
         if (r.removed) { if (cur.result) { store.delete(r.id); n++; } }
         else if (JSON.stringify(cur.result) !== JSON.stringify(r.item)) { store.put(r.item); n++; }
+        if (n > before && r.store === "entries") touched.push(r.id);
         if (ob.result) box.delete(ob.result.key);
       } else if (r.at < mine && !ob.result) {
         note(tx, r.store, r.id, mine, false);
       }
+      if (r === rows.at(-1)) late(tx, touched);
     };
   }
   if (first) {
@@ -147,5 +251,5 @@ export const applyRemote = (rows, first) => run([...ITEM_STORES, "outbox"], "rea
       all.onsuccess = () => { for (const x of all.result) if (!known.has(`${name}:${x.id}`)) note(tx, name, x.id, x.updatedAt, false); };
     }
   }
-  return () => n;
+  return () => { if (n) writes++; return n; };
 });

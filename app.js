@@ -159,6 +159,7 @@ const inOrder = (a, b) => a.date.localeCompare(b.date) || timeOf(a).localeCompar
 
 /** 日付の下のひとこと。旅の間は「〇〇旅・3日目」、ふだんは件数 */
 function dayNote() {
+  if (!loaded && !entries.length) return [el("span", "", "\u00a0")];
   const list = entries.filter((e) => e.date === selected);
   const trip = tripsOn(selected)[0];
   if (monthView) return [el("span", "", `日記${entries.filter((e) => e.date.startsWith(selected.slice(0, 7))).length}件`)];
@@ -382,6 +383,8 @@ function dayBlock(name, key, rows) {
 }
 
 function renderTimeline(addedId) {
+  // 読み終える前に「まだ書いていません」と出すと、消えたように見える
+  if (!loaded && !entries.length) return $("timeline").replaceChildren(el("p", "empty waiting", "日記を開いています…"));
   if (monthView && monthList) return renderMonthList();
   const chips = tripsOn(selected).slice(1).map(tripChip); // 1つめの旅は、日付の下に出る
   const list = entries.filter((e) => e.date === selected).sort(inOrder);
@@ -3339,7 +3342,11 @@ async function renew() {
 
 async function load() {
   try {
-    const [e, t, s] = await Promise.all(["entries", "trips", "spots"].map(db.getAll));
+    let e, t, s, count;
+    do { // 読んでいる間に書いたものが、古い一覧に置き換わって消えたように見えないように
+      count = db.writeCount();
+      [e, t, s] = await Promise.all([db.getEntries(), db.getAll("trips"), db.getAll("spots")]);
+    } while (count !== db.writeCount());
     entries = e.map((x) => ({ photos: [], ...x }));
     trips = t;
     savedSpots = s;
@@ -3388,7 +3395,10 @@ load().then(async (ok) => {
   offerKeptEdit();
   await takeShared();
   await findRest();
-  await sweep(new Set([...entries.flatMap((e) => e.photos), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
+  // 写真の掃除は、控えではなく元の日記を見てから（控えに漏れがあると、使っている写真まで消してしまうため）
+  const { all, wrong } = await db.checkEntries();
+  if (wrong) await load();
+  await sweep(new Set([...[...all, ...entries].flatMap((e) => e.photos ?? []), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
   await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); },
     driveLinked() { openStorage(); toast("つながりました。写真を写し始めます"); }, driveFailed(why) { openStorage(); toast(why); } });
