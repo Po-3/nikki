@@ -948,9 +948,14 @@ function fitDraft() {
   if (folded) { $("send").disabled = false; return; }
   const t = $("draft"), at = t.scrollTop;
   t.style.height = "auto";
-  const need = t.scrollHeight, others = $("composer").offsetHeight - t.offsetHeight; // others は時刻・写真・候補などの高さ
+  const need = t.scrollHeight;
   const list = getComputedStyle($("timeline")); // 一覧は、余白の分までは縮まない
   const head = document.querySelector("header").offsetHeight + $("update").offsetHeight + parseFloat(list.paddingTop) + parseFloat(list.paddingBottom);
+  // 打ち間違いの候補は、書く欄の1行と「↑」が残る高さまで。それより多いときは、この欄の中で送って見る
+  const box = $("draft-typos");
+  box.style.maxHeight = "none";
+  box.style.maxHeight = `${Math.max(72, $("app").clientHeight - head - 48 - ($("composer").offsetHeight - t.offsetHeight - box.offsetHeight))}px`;
+  const others = $("composer").offsetHeight - t.offsetHeight; // 時刻・写真・候補などの高さ
   const room = Math.max(48, $("app").clientHeight - head - others);
   t.style.height = `${Math.min(need, room)}px`;
   $("send").disabled = addingPhotos > 0 || (!t.value.trim() && !draftPhotos.list.length);
@@ -1038,15 +1043,39 @@ $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draf
 let typos = [];       // 出している候補 [{ from, to }]
 let lookedAt = null;  // もう調べた文。この文のまま「↑」を押したら送る（候補を残したまま送ってもよい）
 let askedAt = 0;      // 候補を出した時刻
-const ignored = () => [...skips.map((s) => s.core), ...entries.flatMap((e) => (e.fixes ?? []).filter((f) => f.kept).map(typoCheck.coreOf))];
+let made = [];        // この文で「直す」を押したもの。送るときに、その日記の fixes へ残す
+// 「直す」「無視する」の記録は「なおし」と共通。無視は skips（前の版の「なおし」のものは fixes の kept）、直しは fixes の done から読む
+let ignoredFrom = [];
+function ignored() {
+  const [e, n, s] = ignoredFrom;
+  if (e !== entries || n !== entries.length || s !== skips) ignoredFrom = [entries, entries.length, skips, [...new Set([...skips.map((x) => x.core), ...entries.flatMap((x) => (x.fixes ?? []).filter((f) => f.kept).map(typoCheck.coreOf))])]];
+  return ignoredFrom[3];
+}
+const learned = () => entries.flatMap((e) => (e.fixes ?? []).filter((f) => !f.kept).map((f) => (f.done ? f : typoCheck.wide(f, e.text))));
+/** その言葉を、送る前にも「なおし」にも、もう出さない */
+async function ignoreWord(f) {
+  const word = f.from, core = typoCheck.coreOf(f), id = `skip:${core}`;
+  const skip = { id, word, core, updatedAt: stamp(skips.find((s) => s.id === id)) };
+  if (!(await attempt(() => db.put("skips", skip)))) return false;
+  skips = merge(skips, [skip]);
+  typos = typos.filter((x) => !typoCheck.isSkipped($("draft").value, x, [core]));
+  toast(`「${word}」は今後提案しません`, "元に戻す", async () => {
+    if (!(await attempt(() => db.remove("skips", id)))) return;
+    skips = skips.filter((s) => s.id !== id);
+    renderFixes();
+  });
+  return true;
+}
 
 function renderTypos(note = "") {
   typos = typos.filter((f) => $("draft").value.includes(f.from)); // 自分で書き直した所は消す
   const box = $("draft-typos");
   box.hidden = !typos.length && !note;
-  box.replaceChildren(...typos.map((f) => {
+  box.classList.toggle("many", typos.length > 1);
+  box.replaceChildren(...(typos.length > 1 ? [el("p", "ask", `打ち間違いではありませんか？（${typos.length}か所）`)] : []), ...typos.map((f) => {
     const row = el("div", "typo"), say = el("p");
-    say.append("「", el("del", "", f.from), "」は「", el("ins", "", f.to), "」ではありませんか？");
+    if (typos.length > 1) say.append(el("del", "", f.from), " → ", el("ins", "", f.to)); // いくつもあるときは短く並べて、キーボードが出ていても全部見えるように
+    else say.append("「", el("del", "", f.from), "」は「", el("ins", "", f.to), "」ではありませんか？");
     const skip = button("", `「${f.from}」を、今後も提案しない`, () => skipTypo(f));
     skip.textContent = "無視する";
     const fix = button("fix-it", `「${f.from}」を「${f.to}」に直す`, () => fixTypo(f));
@@ -1067,22 +1096,14 @@ function settleTypos(note) {
 function fixTypo(f) {
   const t = $("draft"), at = t.value.indexOf(f.from);
   if (at < 0) return;
+  made.push(typoCheck.wide(f, t.value));
   t.setRangeText(f.to, at, at + f.from.length, "end");
   if (f.to.includes(f.from) || !t.value.includes(f.from)) typos = typos.filter((x) => x !== f); // 同じ間違いがもう1か所あれば、残しておく
   draftGuard.start(t.value, { forget: false });
   settleTypos("直しました。文を確かめて「↑」で送れます");
 }
 async function skipTypo(f) {
-  const word = f.from, core = typoCheck.coreOf(f), id = `skip:${core}`;
-  const skip = { id, word, core, updatedAt: stamp(skips.find((s) => s.id === id)) };
-  if (!(await attempt(() => db.put("skips", skip)))) return;
-  skips = merge(skips, [skip]);
-  typos = typos.filter((x) => !typoCheck.isSkipped($("draft").value, x, [core]));
-  settleTypos("そのままにしました。「↑」で送れます");
-  toast(`「${word}」は今後提案しません`, "元に戻す", async () => {
-    if (!(await attempt(() => db.remove("skips", skip.id)))) return;
-    skips = skips.filter((s) => s.id !== skip.id);
-  });
+  if (await ignoreWord(f)) settleTypos("そのままにしました。「↑」で送れます");
 }
 /** 送ってよければ true。候補が見つかったら出して false を返す */
 function lookOver(raw) {
@@ -1090,7 +1111,7 @@ function lookOver(raw) {
   if (raw === lookedAt || !raw.trim()) return true;
   lookedAt = raw;
   let found = [];
-  try { found = typoCheck.findTypos(raw, entries); } catch (err) { console.error(err); } // 調べられないときは、そのまま送る
+  try { found = typoCheck.findTypos(raw, entries, savedSpots.filter((s) => !s.hidden).flatMap((s) => [s.name, ...s.aliases]), learned()); } catch (err) { console.error(err); } // 調べられないときは、そのまま送る
   const words = found.length ? ignored() : [];
   typos = found.filter((f) => !typoCheck.isSkipped(raw, f, words));
   if (!typos.length) return true;
@@ -1115,7 +1136,8 @@ $("composer").addEventListener("submit", async (e) => {
   const tagged = takeTags(text);
   const added = tagged.names.map(newSpot);
   const place = draftPlace(), taken = when?.taken?.time === place.time;
-  const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos, ...(draftStar && { star: true }), createdAt: now, updatedAt: now };
+  const did = made.filter((f) => tagged.text.includes(f.to)).map((f) => ({ ...f, done: true }));
+  const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos, ...(draftStar && { star: true }), ...(did.length && { fixes: did }), createdAt: now, updatedAt: now };
   const ok = await attempt(() => db.putAll({ entries: [entry], spots: added }));
   sending = false;
   if (!ok) return;
@@ -1123,6 +1145,7 @@ $("composer").addEventListener("submit", async (e) => {
   dropTakenToast();
   if ($("draft").value === raw) { $("draft").value = ""; draftGuard.start(""); }
   typos = [];
+  made = [];
   lookedAt = null;
   renderTypos();
   draftPhotos.set(draftPhotos.list.filter((p) => !photos.includes(p)));
@@ -1141,6 +1164,8 @@ $("composer").addEventListener("submit", async (e) => {
   const see = entry.date !== selected && ["見る", () => goToDay(entry.date)];
   if (taken) toast(takenText(place, "記録しました"), ...(see || []));
   else if (see) toast(`${formatDate(entry.date)} ${entry.time} に入れました`, ...see);
+  const [same, n] = fixSame(did);
+  if (n) await changeEntries(same, `「なおし」にあった同じ打ち間違い${n}件も直しました`);
   navigator.storage?.persist?.().catch(() => {});
 });
 
@@ -1963,8 +1988,9 @@ for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("c
 
 /* ---------- なおし（打ち間違いかもしれない所） ---------- */
 
-// 候補は日記が持つ fixes: [{ from, to, kept }]。kept は「無視する」を選んだ印（そこにはもう提案しない）
-const openFixes = (e) => (e.fixes ?? []).filter((f) => !f.kept && e.text.includes(f.from) && !typoCheck.isSkipped(e.text, f, skips.map((s) => s.core)));
+// 候補は日記が持つ fixes: [{ from, to, kept, done }]。done は直した印。まだ並んでいる候補と合わせて、送る前に同じ間違いを見つける手がかりにもする。
+// kept は前の版で「無視する」を選んだ印。いまは送る前と同じ skips に残す
+const openFixes = (e) => (e.fixes ?? []).filter((f) => !f.kept && !f.done && e.text.includes(f.from) && !typoCheck.isSkipped(e.text, f, ignored()));
 const sameFix = (a) => (b) => a.from === b.from && a.to === b.to;
 /** 前に出した候補と同じか、「無視する」を選んだ所に重なる候補（言い方だけ変えたものなど） */
 const alreadySeen = (e, f) => (e.fixes ?? []).some((x) => {
@@ -1973,7 +1999,16 @@ const alreadySeen = (e, f) => (e.fixes ?? []).some((x) => {
   return x.kept && a >= 0 && a < b + f.from.length && b < a + x.from.length;
 });
 const withFixes = ({ fixes, ...e }, next) => ({ ...e, ...(next.length && { fixes: next }) });
-const fixed = (e, f) => withFixes({ ...e, text: e.text.replace(f.from, () => f.to) }, e.fixes.filter((x) => !sameFix(f)(x)));
+const fixed = (e, f) => withFixes({ ...e, text: e.text.replace(f.from, () => f.to) }, [...e.fixes.filter((x) => !sameFix(f)(x)), { ...typoCheck.wide(f, e.text), done: true }]);
+/** 「なおし」に並んでいる候補のうち、いま直したものと同じ間違いを、まとめて直した日記と、その件数 */
+function fixSame(did) {
+  let n = 0;
+  const changed = !did.length ? [] : entries.flatMap((e) => {
+    const next = openFixes(e).filter((g) => did.some((f) => typoCheck.isSameFix(e.text, g, f))).reduce((x, g) => (x.text.includes(g.from) ? (n++, fixed(x, g)) : x), e);
+    return next === e ? [] : [next];
+  });
+  return [changed, n];
+}
 
 /** 日記をまとめて書き換えて保存する。そのあと別の直しが入っていなければ、元に戻せる */
 async function changeEntries(changed, message) {
@@ -2000,7 +2035,7 @@ function renderFixes() {
   const n = list.reduce((sum, e) => sum + openFixes(e).length, 0);
   $("tab-fixes").hidden = !n && $("fixes-panel").hidden; // 直す所が無いときは、場所を取らない
   $("tab-fixes").textContent = words.length ? `なおし ${n}件` : n ? `なおし ${n}` : "なおし";
-  $("fix-lead").textContent = n ? "打ち間違いかもしれない所です。「直す」で書き換え、「無視する」でもう提案しません。別の言葉に直すときは、文章を押してください。"
+  $("fix-lead").textContent = n ? "打ち間違いかもしれない所です。「直す」で同じ間違いをまとめて直し、「無視する」でもう提案しません。どちらも、送る前の提案と共通です。別の言葉に直すときは、文章を押してください。"
     : words.length ? "当てはまる候補はありません。" : "打ち間違いの候補はありません。";
   $("fix-all").hidden = n < 2;
   $("fix-all").textContent = `${n}件をぜんぶ直す`;
@@ -2016,9 +2051,9 @@ function renderFixes() {
     text.append(front.length > 30 ? "…" + front.slice(-24).join("") : front.join(""), el("del", "", f.from), el("ins", "", f.to || "（消す）"),
       back.length > 40 ? back.slice(0, 32).join("") + "…" : back.join(""));
     const row = el("div", "row");
-    const keep = button("text", `「${f.from}」への提案を無視する`, () => changeEntries([withFixes(e, e.fixes.map((x) => (sameFix(f)(x) ? { ...x, kept: true } : x)))], "無視しました。ここにはもう提案しません"));
+    const keep = button("text", `「${f.from}」への提案を無視する`, async () => { if (await ignoreWord(f)) { renderTypos(); fitDraft(); renderFixes(); } });
     keep.textContent = "無視する";
-    const fix = button("text primary", `「${f.from}」を「${f.to}」に直す`, () => changeEntries([fixed(e, f)], "直しました"));
+    const fix = button("text primary", `「${f.from}」を「${f.to}」に直す`, () => { const [same, n] = fixSame([f]); changeEntries(same, n > 1 ? `同じ打ち間違い${n}件を直しました` : "直しました"); });
     fix.textContent = "直す";
     row.append(keep, fix);
     box.append(head, text, row);
@@ -2033,21 +2068,28 @@ function renderTypoPage() {
   if (!$("typo-page").open) return;
   $("typo-turn").textContent = on ? "使うのをやめる" : "使う";
   $("typo-turn").classList.toggle("primary", !on);
-  $("skips-title").hidden = !skips.length;
-  $("skips").replaceChildren(...[...skips].sort((a, b) => b.updatedAt - a.updatedAt).map((s) => {
+  const words = new Map([...skips].sort((a, b) => b.updatedAt - a.updatedAt).map((s) => [s.core, s.word]));
+  for (const e of entries) for (const f of e.fixes ?? []) if (f.kept && !words.has(typoCheck.coreOf(f))) words.set(typoCheck.coreOf(f), f.from); // 前の版の「なおし」で無視したもの
+  $("skips-title").hidden = !words.size;
+  $("skips").replaceChildren(...[...words].map(([core, word]) => {
     const row = el("div", "row");
-    const back = button("text", `「${s.word}」を、また提案する`, async () => {
-      if (!(await attempt(() => db.remove("skips", s.id)))) return;
-      skips = skips.filter((x) => x.id !== s.id);
+    const back = button("text", `「${word}」を、また提案する`, async () => {
+      const saved = skips.find((s) => s.core === core), old = (f) => f.kept && typoCheck.coreOf(f) === core;
+      const freed = entries.filter((e) => e.fixes?.some(old)).map((e) => ({ ...e, fixes: e.fixes.map((f) => (old(f) ? { from: f.from, to: f.to } : f)), updatedAt: stamp(e) }));
+      if (saved && !(await attempt(() => db.remove("skips", saved.id)))) return;
+      if (freed.length && !(await attempt(() => db.putAll({ entries: freed })))) return;
+      skips = skips.filter((s) => s !== saved);
+      if (freed.length) entries = merge(entries, freed);
       renderTypoPage();
+      renderFixes();
     });
     back.textContent = "また提案する";
-    row.append(el("span", "", s.word), back);
+    row.append(el("span", "", word), back);
     return row;
   }));
 }
 $("open-typo").addEventListener("click", () => { $("typo-page").showModal(); renderTypoPage(); });
-$("typo-turn").addEventListener("click", () => { typoCheck.turn(!typoCheck.isOn()); renderTypoPage(); });
+$("typo-turn").addEventListener("click", () => { typoCheck.turn(!typoCheck.isOn()); if (typoCheck.isOn()) typoCheck.readNames().catch(() => {}); renderTypoPage(); });
 $("open-settings").addEventListener("click", renderTypoPage);
 
 /* ---------- スポット ---------- */
@@ -2097,6 +2139,7 @@ async function findRest() {
   if (links() !== before) draw();
   renderBackupState();
   await bitByBit(spotsIn); // 「さがす」「ふりかえり」をはじめて開くときのために
+  if (typoCheck.isOn()) await typoCheck.readNames().catch(() => {}); // 読めなければ、日記だけを手本にする
   if (typoCheck.isOn()) await bitByBit(typoCheck.learn); // はじめて送るときに待たせないように
 }
 
@@ -3466,7 +3509,7 @@ const isEntry = (x) => x && typeof x.id === "string" && x.id && isDateKey(x.date
   typeof x.text === "string" && Array.isArray(x.photos) && x.photos.every(isPhoto) && (x.text || x.photos.length) &&
   Number.isFinite(x.createdAt) && Number.isFinite(x.updatedAt);
 const isFix = (f) => f && typeof f.from === "string" && f.from && typeof f.to === "string" && f.from !== f.to;
-const cleanFixes = (list) => (Array.isArray(list) ? list.filter(isFix).map(({ from, to, kept }) => ({ from, to, ...(kept === true && { kept }) })) : []);
+const cleanFixes = (list) => (Array.isArray(list) ? list.filter(isFix).map(({ from, to, kept, done }) => ({ from, to, ...(kept === true && { kept }), ...(done === true && { done }) })) : []);
 const isTrip = (x) => x && typeof x.id === "string" && x.id && typeof x.title === "string" && x.title &&
   isDateKey(x.start) && isDateKey(x.end) && x.start <= x.end && Number.isFinite(x.updatedAt);
 
@@ -3509,7 +3552,7 @@ async function importBackup(file) {
     for (const [id, list] of Map.groupBy(Array.isArray(data.fixes) ? data.fixes.filter(isFix) : [], (f) => f.id)) {
       const incoming = newEntries.find((x) => x.id === id);
       const e = incoming ?? entries.find((x) => x.id === id);
-      const add = e ? cleanFixes(list).filter((f) => e.text.includes(f.from) && !alreadySeen(e, f)) : [];
+      const add = e ? cleanFixes(list).filter((f) => e.text.includes(f.from) && !alreadySeen(e, f) && !typoCheck.isSkipped(e.text, f, ignored())) : [];
       if (!add.length) continue;
       nFixes += add.length;
       const next = { ...e, fixes: [...(e.fixes ?? []), ...add], updatedAt: incoming ? e.updatedAt : stamp(e) };

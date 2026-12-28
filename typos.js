@@ -1,7 +1,9 @@
 // 送る前に、打ち間違いかもしれない所を探す。候補は { from, to }（from は文の中にある言葉、to は直したあとの言葉）。
-// 手本にするのは、これまでの自分の日記だけ。すべてこの端末の中で調べ、文はどこにも送らない（見つけ方は typomodel.js）。
+// 手本にするのは、これまでの自分の日記（見つけ方は typomodel.js）と、駅・町・施設の名前の一覧（names.js）。
+// すべてこの端末の中で調べ、文はどこにも送らない。
 // 「無視する」を押した言葉は { id, word, core, updatedAt } で保存し、どの日記でも、どの端末でも、もう提案しない
 import { makeModel, look, even, evenMap } from "./typomodel.js";
+import { makeNames, addNames, findNames } from "./names.js";
 import { urlsIn } from "./links.js";
 
 const OFF_KEY = "nikki-typo-off";
@@ -28,6 +30,39 @@ function catchUp(entries) {
   if (known.size === entries.length) return;
   const ids = new Set(entries.map((e) => e.id));
   for (const [id, text] of known) if (!ids.has(id)) { model.add(text, -1); known.delete(id); corpus = null; }
+}
+
+let names = null;
+/** 名前の一覧を読む。まだ読めていない間は、日記だけを手本にする */
+export async function readNames() {
+  if (names) return;
+  const res = await fetch("./names.txt");
+  if (res.ok) names = makeNames((await res.text()).split("\n"));
+}
+
+/**
+ * そろえた文 t の候補を、確からしい順に返す。{ at, cut, put } は直す所、a・b があれば見せる範囲。
+ * 「なおし」と同じ間違い → 「っ」の抜け → 名前の間違い → ふだんの書き方との違い、の順。
+ * 一覧にある正しい名前の中は、見慣れなくても直さない。learned は、「なおし」で直したものと、まだ並んでいる候補 [{ from, to }]（wide の形）
+ */
+export function spot(model, names, corpus, t, written, learned = []) {
+  const again = learned.flatMap((f) => {
+    const core = coreFix(f), { from, to } = core.from.length < 3 ? f : core, found = [];
+    if (!t.includes(from)) return [];
+    const wrong = written(from), [a, b] = changedPart(from, to), put = to.slice(a, to.length - (from.length - b));
+    if (wrong > 2 && written(to) < wrong * 3) return []; // ふだんから書いている形なら、そこだけの直しだった
+    for (let i = t.indexOf(from); i >= 0; i = t.indexOf(from, i + 1)) {
+      const start = i - f.from.indexOf(from), whole = t.startsWith(f.from, start) && { a: start, b: start + f.from.length }; // 「なおし」と同じ言葉のまま見せる
+      found.push({ at: i + a, cut: b - a, put, kind: "again", u: t.slice(0, i + a) + put + t.slice(i + b), ...whole });
+    }
+    return found;
+  });
+  const usual = [...again, ...look(model, t, corpus)];
+  if (!names) return usual;
+  const { sure, found } = findNames(names, t, written);
+  const inName = ({ at, cut }) => sure.some(([a, b]) => b - a >= 4 && a <= at && at + cut <= b);
+  const first = (x) => x.kind === "again" || x.kind === "dropped";
+  return [...usual.filter(first), ...found, ...usual.filter((x) => !first(x) && !inName(x))];
 }
 
 const KINDS = ["ァ-ヴー", "\\p{sc=Han}々ヶ", "A-Za-z0-9"].map((set) => ({ is: new RegExp(`[${set}]`, "u"), alone: (w) => new RegExp(`(?<![${set}])${w}(?![${set}])`, "gu") }));
@@ -65,15 +100,17 @@ function around(u, a, b) {
 }
 
 /** 文の打ち間違いかもしれない所 */
-export function findTypos(text, entries) {
+export function findTypos(text, entries, spots = [], learned = []) {
   if (!isOn() || text.length > MAX_TEXT) return [];
   catchUp(entries);
   if (!model) return [];
   corpus ??= entries.map((e) => even(e.text)).join("\n");
+  if (names) addNames(names, spots.map(even), true);
   const { t, from, to } = evenMap(text), taken = urlsIn(text), found = [];
-  for (const { at, cut, put, u, kind } of look(model, t, corpus)) {
-    const [left, right] = kind === "dropped" ? [0, 0] : around(u, at, at + put.length);
-    const a = at - left, b = at + cut + right;
+  const written = (s) => corpus.split(s).length - 1;
+  for (const { at, cut, put, u, kind, ...whole } of spot(model, names, corpus, t, written, learned.map((f) => ({ from: even(f.from), to: even(f.to) })))) {
+    const [left, right] = kind === "dropped" || whole.b ? [0, 0] : around(u, at, at + put.length);
+    const a = whole.a ?? at - left, b = whole.b ?? at + cut + right;
     const x = { from: from[a], to: to[b - 1] };
     if (taken.some((y) => x.from < y.to && y.from < x.to)) continue;
     if (found.some((f) => f.from === text.slice(x.from, x.to))) continue; // 同じ間違いは、1つずつ直す
@@ -94,10 +131,37 @@ function changedPart(from, to) {
   return [a, from.length - b];
 }
 
-/** 「無視する」で覚える所。同じ言葉なら、続く言葉が違っても見分けられるように、直す所の前後2文字までにする */
-export function coreOf({ from, to }) {
+/**
+ * 同じ間違いを見分けるための所 { from, to }。同じ言葉なら、続く言葉が違っても見分けられるように、直す所の前後2文字までにする。
+ * 直す所が言葉の端にあるときは、反対側を長く取る（「ガードレール」を無視しても、「マンホールガード」には効かないように）
+ */
+function coreFix({ from, to }) {
   const [a, b] = changedPart(from, to);
-  return from.slice(Math.max(0, a - 2), b + 2);
+  let start = Math.max(0, a - 2), end = Math.min(from.length, b + 2);
+  const lack = 4 - (a - start) - (end - b);
+  if (a - start < 2) end = Math.min(from.length, end + lack);
+  else start = Math.max(0, start - lack);
+  return { from: from.slice(start, end), to: to.slice(start, to.length - (from.length - end)) };
+}
+/** 「無視する」で覚える所 */
+export const coreOf = (f) => coreFix(f).from;
+
+/** 直した記録として残す形。短い直しは、ほかの言葉の中の同じ文字と取り違えないように、文の前後の文字も付けて3文字以上にする */
+export function wide({ from, to }, text) {
+  const at = text.indexOf(from), plain = (c) => c !== undefined && /[\p{L}\p{N}ー]/u.test(c);
+  let a = at, b = at + from.length;
+  while (at >= 0 && b - a < 3 && (plain(text[a - 1]) || plain(text[b]))) { if (plain(text[a - 1])) a--; else b++; }
+  return at < 0 ? { from, to } : { from: text.slice(a, b), to: text.slice(a, at) + to + text.slice(at + from.length, b) };
+}
+
+/** 日記の候補 g を直すことが、f を直すことと同じか。前後の言葉の付き方が違っても、直った文が同じなら同じとみなす */
+export function isSameFix(text, g, f) {
+  const at = text.indexOf(g.from);
+  if (at < 0) return false;
+  const { from: core, to: put } = coreFix(f);
+  const goal = text.slice(0, at) + g.to + text.slice(at + g.from.length);
+  for (let i = text.indexOf(core); i >= 0; i = text.indexOf(core, i + 1)) if (text.slice(0, i) + put + text.slice(i + core.length) === goal) return true;
+  return false;
 }
 
 /** その候補の直す所が、無視した所（coreOf）に入っているか */

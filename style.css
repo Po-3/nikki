@@ -1018,7 +1018,7 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 #spot-facts .fix-count::after { content: ""; position: absolute; inset: -12px -20px; }
 
 /* 送る前の、打ち間違いの提案 */
-#draft-typos { order: 0; flex: 0 0 100%; min-width: 0; max-height: 34vh; overflow-y: auto; display: grid; gap: 6px; }
+#draft-typos { order: 0; flex: 0 0 100%; min-width: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 6px; }
 #draft-typos .typo { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--soft); color: var(--ink); }
 #draft-typos p { margin: 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; word-break: auto-phrase; }
 #draft-typos .typo p { flex: 1 1 190px; }
@@ -1026,6 +1026,10 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 #draft-typos ins { font-weight: 600; text-decoration: none; }
 #draft-typos button { flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; font-size: 15px; color: var(--ink); background: var(--card); }
 #draft-typos .fix-it { background: var(--sun); color: var(--sun-ink); font-weight: 600; }
+#draft-typos.many { gap: 0; padding: 6px 0 4px; border-radius: 14px; background: var(--soft); color: var(--ink); }
+#draft-typos.many .typo { flex-wrap: nowrap; padding: 2px 8px 2px 14px; border-radius: 0; background: none; }
+#draft-typos.many .typo p { flex: 1 1 0; min-width: 0; line-height: 1.35; }
+#draft-typos .ask { padding: 0 14px 2px; font-size: 13px; color: var(--gold-ink); }
 #draft-typos .note { padding: 6px 14px; border-radius: 12px; background: var(--soft); color: var(--gold-ink); font-size: 14px; }
 #skips .row { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 #skips .row button { flex: none; width: auto; margin: 4px 0; padding: 0 14px; font-size: 14px; }

@@ -28,6 +28,8 @@ const ASSETS = [
   "./rescue.js",
   "./typos.js",
   "./typomodel.js",
+  "./names.js",
+  "./names.txt",
   "./crypto.js",
   "./config.js",
   "./vendor/supabase.js",
