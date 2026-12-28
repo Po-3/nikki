@@ -741,7 +741,7 @@ const draftPhotos = photoTray($("draft-photos"), () => {
   keepDraft();
 });
 
-// 記録する時刻。書き終えて送ったときではなく、入力欄を押したとき { day, time, at }。picked は自分で選び直した時刻、taken は付けた写真を撮った { date, time }
+// 記録する時刻。書き終えて送ったときではなく、入力欄を押したとき { day, time, at }。picked は自分で選び直した時刻、over はそれが文の時刻の代わりに選んだ「いま」だという印、taken は付けた写真を撮った { date, time }
 let when = null;
 const draftEmpty = () => !$("draft").value.trim() && !draftPhotos.list.length && !addingPhotos;
 let draftStar = false; // 送る前に付けたお気に入りの星。送るか、何も書かずに閉じたら消える
@@ -763,6 +763,21 @@ function draftPlace() {
   // 日付が変わったあとの夜中に「23:50 到着」と書いたら、前の日の夜のこと
   if (chosen && nowTime() < "04:00" && chosen >= "18:00") return { date: addDays(todayKey(), -1), time };
   return { date: chosen ? todayKey() : w.day, time };
+}
+
+const APART = 10; // 文に書いた時刻といまが、この分数より離れていたら、どちらで残すかを選べるようにする
+/**
+ * 「13:10〜サッカーを見た」のように、終わってから書いた文は、書いた時刻に並べたいときと、いまの所に並べたいときがある。
+ * 書き方だけでは見分けられない（「19:00〜夜ご飯」は書いた時刻に並べたい）ので、選んでいないほうを { time, now } で返し、ボタンに出す。
+ * 前の日に書き足すときは、いまの時刻に意味がないので出さない
+ */
+function otherTime() {
+  const written = leadingTime($("draft").value);
+  if (!when || !written || when.taken) return null;
+  if (when.over) return { time: written };
+  const { date } = draftPlace(), now = nowTime();
+  if (when.picked || date !== todayKey() || Math.abs(minutesOf({ date, time: written }) - minutesOf({ date, time: now })) <= APART) return null;
+  return { time: now, now: true };
 }
 
 /** 書く欄の道具を使っているか。同じ帯に並ぶ「さがす」などは含めない */
@@ -788,6 +803,11 @@ function renderWhen(fold = false) {
   const { date, time } = draftPlace();
   $("draft-date").textContent = date === selected ? "" : formatDate(date);
   if (document.activeElement !== $("draft-time")) $("draft-time").value = time; // 打っている途中の数字は書き換えない
+  const other = otherTime();
+  const label = !other ? "いま" : `${other.now ? "いま" : "文の"} ${other.time}`;
+  $("draft-when").classList.toggle("two", !!other);
+  $("when-now").textContent = label;
+  $("when-now").setAttribute("aria-label", other ? `${label} の時刻にする` : "いまの時刻にする");
 }
 
 /** 書き始め。まだ何も書いていなければ、押し直すたびにその時刻にする */
@@ -795,7 +815,7 @@ function startWriting() {
   choosing = false;
   clearTimeout(leaving); // 閉じてすぐ押し直したとき
   if (!when) dropDraftStar();
-  if (!when || (draftEmpty() && !when.picked)) when = clockNow();
+  if (!when || (draftEmpty() && (!when.picked || when.over))) when = clockNow();
   when.on = selected;
   renderWhen();
 }
@@ -821,7 +841,7 @@ $("draft-more").addEventListener("click", () => {
 });
 window.addEventListener("focus", () => setTimeout(tidyDraft)); // ほかのアプリや、写真を選ぶ画面から戻ったとき
 function pickTime(time) {
-  when = { ...(when ?? clockNow()), picked: time };
+  when = { ...(when ?? clockNow()), picked: time, over: false };
   dropTakenToast();
   renderWhen();
   keepDraft();
@@ -867,9 +887,13 @@ timeBox.addEventListener("keydown", (e) => {
   $("draft").focus();
 });
 $("when-now").addEventListener("click", () => {
-  when = clockNow();
-  if (leadingTime($("draft").value)) when.picked = when.time;
-  timeBox.value = timeBefore = when.time;
+  const other = otherTime();
+  if (other && !other.now) when = { ...when, picked: undefined, over: false }; // 文に書いた時刻へ戻す
+  else {
+    when = clockNow();
+    if (leadingTime($("draft").value)) Object.assign(when, { picked: when.time, over: !!other });
+  }
+  timeBox.value = timeBefore = draftPlace().time;
   timeBox.removeAttribute("aria-invalid");
   renderWhen();
   keepDraft();
@@ -2241,7 +2265,6 @@ for (const [id, n] of [["prev", -1], ["next", 1]]) $(`sameday-${id}`).addEventLi
 
 let copyDay = "", copyTop = 0; // 開いている日と、読んでいた位置。写真を見に戻っても、続きから書けるように
 $("open-copying").addEventListener("click", () => openCopying(selected));
-const OWN_TIME = /^(?:AM|PM)?\s*[\d０-９]{1,2}(?:[:：][\d０-９]{2}|時[\d０-９]{1,2}分)\s*/i;
 /** その日の文を、朝から順に1件1行で並べる。時刻は左にそろえる。書いたことばは変えず、文の中の改行だけ空きに替える（長いURLはサイトの名前にする）。
     写真も、その時刻の所に小さく挟む。文に書いていないこと（買った駅弁など）を、書き忘れないように */
 function renderCopying() {
@@ -2257,11 +2280,16 @@ function renderCopying() {
       b.append(thumbImage(p));
       return b;
     });
-    // 文が同じ時刻で始まるときは、時刻を2つ並べず、書いてある時刻をそのまま左に出す
-    const own = leadingTime(text) === time ? OWN_TIME.exec(text)?.[0] ?? "" : "";
     const row = el("div");
-    const rest = text.slice(own.length);
-    row.append(el("small", "", own.trim() || time), rest && `${rest} `, ...photos);
+    // 文が時刻で始まっていても、そのまま全部出す（「13:10〜天皇杯」の時刻を左の時刻と重ねて省くと、文が欠けて見える）
+    row.append(el("small", "", time), text);
+    // 写真は文の下にまとめ、左端をそろえて並べる（文の横に続けると、2枚目から次の段に落ちて散らばる）
+    if (photos.length) {
+      const shots = el("div", "shots");
+      shots.append(...photos);
+      row.append(shots);
+      row.classList.toggle("only", !text); // 写真だけの記録は、時刻の横から並べる
+    }
     return row;
   }));
 }

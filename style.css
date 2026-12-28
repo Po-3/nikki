@@ -590,6 +590,14 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #draft-when button { min-height: 40px; padding: 0 13px; font-size: 14px; background: var(--fill); color: var(--soft-ink); }
 #draft-date:not(:empty) ~ .ni { display: none; }
 @media (max-width: 380px) { .ni { display: none; } #open-trips { font-size: 10px; } }
+/* 文の時刻といまの時刻を選ぶときは、ボタンに時刻が入って長くなる。スマホの幅でも「↑」まで1段に並ぶように詰める */
+@media (max-width: 429px) {
+  #draft-when.two { gap: 5px; }
+  #draft-when.two label { padding: 0 9px; }
+  #draft-when.two label svg { display: none; }
+  #draft-when.two #when-now { padding: 0 9px; font-size: 13px; }
+}
+@media (min-width: 381px) and (max-width: 399px) { #draft-when.two :is(label, #when-now) { padding: 0 7px; } }
 @media (pointer: coarse) { #composer:has(#draft:focus) #draft-hide { display: grid; } }
 
 /* ちょっとした選ぶ所 */
@@ -956,5 +964,8 @@ mark { padding: 1px 0; }
 #copying-text > div + div { margin-top: .1em; }
 #copying-text { padding: 10px 6px calc(32px + env(safe-area-inset-bottom)); outline: none; font-size: var(--words); line-height: 1.6; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 #copying-text small { display: inline-block; min-width: calc(2.2em / .76); margin-right: calc(.5em / .76); font-size: .76em; text-align: right; text-indent: 0; color: var(--sub); font-variant-numeric: tabular-nums; }
-#copying-text button { display: inline-block; vertical-align: middle; text-indent: 0; margin: 3px 5px 3px 0; border-radius: 9px; overflow: hidden; background: var(--hole); }
-#copying-text img { display: block; width: 72px; height: 72px; object-fit: cover; }
+#copying-text .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 6px; margin: 4px 0 8px; text-indent: 0; }
+#copying-text .only { display: grid; grid-template-columns: 2.7em 1fr; align-items: start; padding-left: 0; text-indent: 0; }
+#copying-text .only small { justify-self: end; white-space: nowrap; line-height: calc(1.6em / .76); }
+#copying-text button { display: block; border-radius: 9px; overflow: hidden; background: var(--hole); }
+#copying-text img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
