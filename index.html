@@ -49,6 +49,7 @@
     <div id="month-shape" class="tabs" role="group" aria-label="1か月の見え方"><button type="button" data-is="grid">カレンダー</button><button type="button" data-is="list">一覧</button></div>
     <div class="weekdays" aria-hidden="true"></div>
     <div id="weeks"><div id="track"></div></div>
+    <button id="month-make" type="button">＋ まとめを作る</button>
     <button id="view-toggle" type="button" aria-controls="weeks"><i></i></button>
   </header>
 
@@ -57,6 +58,11 @@
   <main id="timeline" tabindex="-1"></main>
   <p id="turn-sign" aria-hidden="true" hidden></p>
 
+  <div id="range-bar" role="group" aria-label="まとめの期間を選ぶ" hidden>
+    <small id="range-ask"></small>
+    <strong id="range-days" role="status"></strong>
+    <div class="row"><span class="spacer"></span><button id="range-stop" class="text" type="button">やめる</button><button id="range-go" class="text primary" type="button">まとめを作る</button></div>
+  </div>
   <form id="composer">
     <div id="way-back" hidden><button type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><b></b><span></span></button><button class="icon" type="button" aria-label="戻る案内を消す"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="draft-rescue" class="rescue" role="status" hidden><span></span><button type="button">元に戻す</button><button class="icon" type="button" aria-label="戻さずに閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -289,6 +295,7 @@
     </div>
   </div>
   <div id="trips-panel">
+    <div id="tour-list" hidden></div>
     <div id="trip-list"></div>
     <div id="trip-sizes" class="tabs" role="group" aria-label="並べる大きさ" hidden></div>
   </div>
@@ -388,6 +395,7 @@
 <dialog id="trip-editor" aria-label="まとめの名前と期間">
   <form id="trip-form">
     <input id="trip-name" type="text" required maxlength="40" placeholder="年末年始の旅" aria-label="名前" autocomplete="off">
+    <div id="trip-names" class="chips wrap" role="group" aria-label="名前の候補" hidden></div>
     <div class="row">
       <label>はじまり<input id="trip-start" type="date" required></label>
       <label class="clock">出発の時刻<input id="trip-start-time" type="time"></label>
@@ -396,7 +404,8 @@
       <label>おわり<input id="trip-end" type="date" required></label>
       <label class="clock">帰宅の時刻<input id="trip-end-time" type="time"></label>
     </div>
-    <p>この期間に書いた日記が、自動でまとまります。時刻は空のままでもかまいません。入れると、出発の前と帰宅のあとの日記は外れます。</p>
+    <p>日記を押すと「ここから」「ここまで」を選べます。色の付いた日記がまとめに入ります。</p>
+    <div id="trip-picks" tabindex="-1" role="group" aria-label="期間のころの日記"></div>
     <div class="row">
       <button id="trip-delete" class="text danger" type="button">削除</button>
       <span class="spacer"></span>

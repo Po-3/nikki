@@ -31,6 +31,7 @@ const ASSETS = [
   "./names.js",
   "./names.txt",
   "./mistakes.js",
+  "./tours.js",
   "./yomi.txt",
   "./kana.txt",
   "./crypto.js",

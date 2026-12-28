@@ -13,6 +13,7 @@ import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./li
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
 import { photoZoom, pullToClose, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
+import { findTours, readTour } from "./tours.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
 
@@ -35,6 +36,7 @@ let loaded = false;        // 保存してある日記を読み終えたか
 let yearShown = 0;         // 月を選ぶ画面に出している年
 let editingId = null;
 let spotId = null;         // 開いている・直しているスポット
+let ranging = null;        // カレンダーでまとめの期間を選んでいるとき { start, end, closed: おわりの日も押したか }
 let tripId = null;         // 開いている・直しているまとめ。null なら新しく作る
 
 /** 直した時刻。ほかの端末の時計が進んでいても、前の内容より必ず新しくする */
@@ -69,8 +71,15 @@ function dayButton(key, written, onPick, withPhoto) {
   const has = written.has(key);
   b.classList.toggle("has", has);
   b.classList.toggle("today", key === todayKey());
-  b.classList.toggle("on", key === selected);
-  if (key === selected) b.setAttribute("aria-current", "date");
+  const on = key === selected && !ranging; // まとめの期間を選んでいる間は、選んだ日だけを目立たせる
+  b.classList.toggle("on", on);
+  if (on) b.setAttribute("aria-current", "date");
+  if (ranging?.start <= key && key <= ranging.end) {
+    b.classList.add("ranged");
+    b.classList.toggle("range-start", key === ranging.start);
+    b.classList.toggle("range-end", key === ranging.end);
+    b.setAttribute("aria-pressed", "true");
+  }
   const around = tripsOn(key);
   if (around.length) {
     b.classList.add("trip");
@@ -108,6 +117,8 @@ function monthCells(key, written, onPick) {
 /** 上の日付の並び。前後の週（月）も左右に置いて、めくれるようにする */
 function renderWeeks() {
   const written = writtenDays();
+  if (!monthView || monthList) ranging = null;
+  renderRange();
   document.body.classList.toggle("month-view", monthView);
   document.body.classList.toggle("month-list", monthView && monthList);
   for (const b of $("month-shape").children) b.setAttribute("aria-pressed", (b.dataset.is === "list") === monthList);
@@ -118,7 +129,7 @@ function renderWeeks() {
     $("track").replaceChildren(...[-1, 0, 1].map((n) => {
       const page = el("div", "week");
       page.inert = n !== 0;
-      page.append(...monthCells(shiftMonth(selected, n), written, select));
+      page.append(...monthCells(shiftMonth(selected, n), written, ranging ? pickRange : select));
       return page;
     }));
     $("weeks").style.setProperty("--rows", Math.ceil($("track").children[1].childElementCount / 7));
@@ -389,13 +400,14 @@ function renderTimeline(addedId) {
   if (!loaded && !entries.length) return $("timeline").replaceChildren(el("p", "empty waiting", "日記を開いています…"));
   if (monthView && monthList) return renderMonthList();
   const chips = tripsOn(selected).slice(1).map(tripChip); // 1つめの旅は、日付の下に出る
+  const ask = monthView ? [] : tourCard();
   const list = entries.filter((e) => e.date === selected).sort(inOrder);
   if (newestFirst) list.reverse();
   if (!list.length) {
     const today = selected === todayKey();
     const past = loaded && !monthView && selected <= todayKey() ? pastCard(true) : [];
     const empty = el("p", "empty", selected > todayKey() ? "この日は、これからです。\n予定や楽しみを書いておけます。" : !today ? "この日の日記はありません。" : past.length ? "今日の1行目を、どうぞ。" : "今日はまだ何も書いていません。\nひとことだけでも、どうぞ。");
-    $("timeline").replaceChildren(...chips, ...past, empty, ...(entries.length && !monthView ? [dayPager()] : []));
+    $("timeline").replaceChildren(...chips, ...ask, ...past, empty, ...(entries.length && !monthView ? [dayPager()] : []));
     if (loaded && !entries.length && !trips.length && !savedSpots.length) {
       const login = button("text", "", openSync);
       login.textContent = "ログインして引き継ぐ";
@@ -421,13 +433,14 @@ function renderTimeline(addedId) {
     return row;
   }));
   block.classList.toggle("preview", monthView);
-  $("timeline").replaceChildren(...chips, block, ...(monthView ? [] : [...pastCard(false), dayPager()]));
+  $("timeline").replaceChildren(...chips, ...(newestFirst ? ask : []), block, ...(newestFirst ? [] : ask), ...(monthView ? [] : [...pastCard(false), dayPager()]));
   if (monthView) {
     const all = button("text", "", () => setMonthView(false));
     all.textContent = list.length > shown.length ? `この日の日記をすべて見る（ほか${list.length - shown.length}件）` : "この日の日記を開く";
     $("timeline").append(all);
   }
   if (addedId) $("timeline").querySelector(".new")?.scrollIntoView({ block: "nearest" });
+  if (addedId) ask[0]?.scrollIntoView({ block: "nearest" }); // 「帰宅」と書いたときに、下に出たことに気づけるように
 }
 
 function render(addedId) {
@@ -1551,6 +1564,7 @@ function renderUnits() {
 
 function renderTrips() {
   const words = unitWords();
+  renderTours(words.length > 0);
   const list = trips
     .map((t) => ({ t, found: words.length ? searchUnit([t.title], entriesIn(t), words) : undefined }))
     .filter((x) => x.found !== null)
@@ -1927,16 +1941,222 @@ async function setCover(id, photo, undoing) {
   toast(photo ? `「${next.title}」の表紙にしました` : "表紙をおまかせに戻しました", "元に戻す", () => setCover(id, cover ?? null, true));
 }
 
-function openTripEditor(trip) {
+/** trip は直すまとめ。新しく作るときは null。found に、はじめに入れておく期間と時刻を渡せる */
+function openTripEditor(trip, found) {
+  const from = found ?? trip;
   tripId = trip?.id ?? null;
   $("trip-name").value = trip?.title ?? "";
-  $("trip-start").value = trip?.start ?? selected;
-  $("trip-end").value = trip?.end ?? selected;
-  $("trip-start-time").value = trip?.startTime ?? "";
-  $("trip-end-time").value = trip?.endTime ?? "";
+  $("trip-start").value = from?.start ?? selected;
+  $("trip-end").value = from?.end ?? selected;
+  $("trip-start-time").value = from?.startTime ?? "";
+  $("trip-end-time").value = from?.endTime ?? "";
   $("trip-delete").hidden = !trip;
+  const names = found && !trip ? tourNames(found.start, found.end) : [];
+  $("trip-names").hidden = !names.length;
+  $("trip-names").replaceChildren(...names.map((name) => {
+    const b = button("", `名前を「${name}」にする`, () => { $("trip-name").value = name; });
+    b.textContent = name;
+    return b;
+  }));
+  openPick = null;
+  middleOpen = false;
   $("trip-editor").showModal();
+  if (from) $("trip-picks").focus({ preventScroll: true }); // 名前の欄に入るとキーボードが出て、日記が隠れるため
+  renderPicks();
+  showPick($("trip-end").value !== trip?.end && trip ? "to" : "from"); // 期間の直しは、変わったほうから見せる
 }
+
+/* 日記を見ながら、はじまりとおわりを決める。押した日記の下に「ここから」「ここまで」を出す */
+const PICK_AROUND = 2; // 期間の前後に、何日分を並べておくか
+const PICK_LONG = 8;   // これより長い期間は、あいだの日を畳んでおく
+let openPick = null, middleOpen = false;
+const pickedRange = () => ({ start: $("trip-start").value, end: $("trip-end").value, startTime: $("trip-start-time").value.slice(0, 5), endTime: $("trip-end-time").value.slice(0, 5) });
+function renderPicks() {
+  const t = pickedRange();
+  if (!t.start || !t.end || t.end < t.start) return $("trip-picks").replaceChildren(el("p", "", "「はじまり」と「おわり」の日を入れると、日記が並びます。"));
+  const from = addDays(t.start, -PICK_AROUND), to = addDays(t.end, PICK_AROUND), long = dayNumber(t.start, t.end) > PICK_LONG && !middleOpen;
+  const hidden = (d) => long && d > addDays(t.start, 1) && d < addDays(t.end, -1);
+  const all = entries.filter((e) => from <= e.date && e.date <= to).sort(inOrder);
+  const inside = all.filter((e) => inTrip(t, e)), first = inside[0], last = inside.at(-1);
+  const rows = [];
+  for (const [day, list] of Map.groupBy(all.filter((e) => !hidden(e.date)), (e) => e.date)) {
+    if (long && day >= addDays(t.end, -1) && !rows.some((r) => r.id === "pick-middle")) {
+      const more = button("text", "", () => { middleOpen = true; renderPicks(); });
+      more.id = "pick-middle";
+      more.textContent = `あいだの${dayNumber(t.start, t.end) - 4}日も見る`;
+      rows.push(more);
+    }
+    rows.push(el("h3", "", dayText(day)));
+    for (const e of list) {
+      const b = button("span-row", "", () => { openPick = openPick === e.id ? null : e.id; renderPicks(); $("trip-picks").querySelector(".span-row[aria-expanded=true]")?.focus({ preventScroll: true }); $("trip-picks").querySelector(".pick-set")?.scrollIntoView({ block: "nearest" }); });
+      b.removeAttribute("aria-label");
+      b.dataset.id = e.id;
+      b.classList.toggle("in", inTrip(t, e));
+      b.setAttribute("aria-expanded", openPick === e.id);
+      const words = el("span", "", e.text ? brief(e.text).replace(/\s+/g, " ") : `写真${e.photos.length}枚`);
+      b.append(el("b", "", timeOf(e)), words);
+      if (e === first) words.prepend(el("i", "", "はじまり"));
+      if (e === last) words.prepend(el("i", "", "おわり"));
+      if (e.photos.length) b.append(thumbImage(e.photos[0]));
+      rows.push(b);
+      if (openPick !== e.id) continue;
+      const set = el("div", "row pick-set");
+      for (const [name, side] of [["ここから", "from"], ["ここまで", "to"]]) {
+        const s = button("text primary", `${dayText(e.date)} ${timeOf(e)}を${side === "from" ? "はじまり" : "おわり"}にする`, () => setPick(e, side));
+        s.textContent = name;
+        set.append(s);
+      }
+      rows.push(set);
+    }
+  }
+  $("trip-picks").replaceChildren(...(all.length ? rows : [el("p", "", "この期間の日記は、まだありません。")]));
+}
+/** 押した日記を、はじまりかおわりにする。前後が逆になるときは、もう片方も同じ日にそろえる */
+function setPick(e, side) {
+  const [mine, other] = side === "from" ? ["trip-start", "trip-end"] : ["trip-end", "trip-start"];
+  $(mine).value = e.date;
+  $(`${mine}-time`).value = timeOf(e);
+  const t = pickedRange();
+  if (t.end < t.start) { $(other).value = e.date; $(`${other}-time`).value = ""; }
+  else if (t.start === t.end && t.startTime && t.endTime && t.endTime < t.startTime) $(`${other}-time`).value = "";
+  openPick = null;
+  renderPicks();
+  showPick(side);
+}
+/** はじまり（おわり）の日記が見えるように、一覧だけを送る */
+function showPick(side) {
+  const box = $("trip-picks"), row = [...box.querySelectorAll(".span-row.in")].at(side === "from" ? 0 : -1);
+  if (row) box.scrollTop = row.offsetTop - box.offsetTop - (side === "from" ? 64 : box.clientHeight - row.offsetHeight - 64);
+}
+for (const [id, side] of [["trip-start", "from"], ["trip-start-time", "from"], ["trip-end", "to"], ["trip-end-time", "to"]]) $(id).addEventListener("change", () => { openPick = null; renderPicks(); showPick(side); });
+
+/* ---------- まだまとめていない旅 ---------- */
+
+// 見つけ方は tours.js。返事は日記の tour に残すので、控えや同期でほかの端末にも伝わる
+const TOUR_SPAN = 365; // さかのぼって探す日数
+const TOUR_FRESH = 7;  // 終わったと分かってから、今日の日記の下に出しておく日数
+let toursReady = false, toursFrom = [], tourList = [];
+function toursNow() {
+  if (!toursReady) return [];
+  const today = todayKey(), from = [entries, entries.length, trips, today];
+  if (from.some((x, i) => x !== toursFrom[i])) {
+    toursFrom = from;
+    tourList = findTours(entries, trips, { since: addDays(today, -TOUR_SPAN), today, timeOf, inOrder });
+  }
+  return tourList;
+}
+const tourDay = (key) => { const d = fromKey(key); return `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAYS[d.getDay()]})`; };
+const tourLength = (t) => t.start === t.end ? "日帰り" : `${dayNumber(t.start, t.end)}日間`;
+const makeTour = (t) => openTripEditor(t.trip ? trips.find((x) => x.id === t.trip.id) : null, t);
+const spanText = (t) => t.start === t.end ? tourDay(t.start) : `${tourDay(t.start)}〜${tourDay(t.end)}`;
+/** まとめの期間と、日記から見た期間の違い */
+function gapText(t) {
+  const n = dayNumber(t.start, t.end) - dayNumber(t.trip.start, t.trip.end);
+  return n > 0 ? `${n}日長い` : n < 0 ? `${-n}日短い` : "日にちがずれている";
+}
+
+/** 旅が終わった日と、終わったと分かってからしばらくの間の今日に出すカード */
+function tourCard() {
+  const today = todayKey(), fresh = (t) => addDays(t.at, TOUR_FRESH) >= today;
+  const t = toursNow().findLast((x) => x.end === selected || (selected === today && fresh(x)));
+  if (!t) return [];
+  const card = el("section", "tour-card");
+  card.setAttribute("aria-label", t.trip ? "まとめの期間を直す提案" : "まとめを作る提案");
+  // 日付や語尾の途中で折り返さないように、まとまりごとに分ける
+  const whole = (tag, ...parts) => { const line = el(tag); line.append(...parts.map((x) => el("span", "", x))); return line; };
+  if (t.trip) card.append(whole("small", `「${t.trip.title}」のまとめが`, spanText(t.trip), "にあります"),
+    whole("strong", spanText(t), "に直しますか？"),
+    el("small", "", `日記では、${gapText(t)}ようです。`));
+  else card.append(el("small", "", "旅の記録ができたようです"),
+    el("strong", "", `${tourDay(t.start)} ${t.startTime}〜${t.start === t.end ? "" : `${tourDay(t.end)} `}${t.endTime}`),
+    el("small", "", `${tourLength(t)}・${amount(t.list)}`));
+  const add = (box, className, text, onClick) => { const b = button(className, "", onClick); b.textContent = text; b.removeAttribute("aria-label"); box.append(b); };
+  add(card, "text primary", t.trip ? "期間を直す" : "まとめを作る", () => makeTour(t));
+  const others = el("div", "row");
+  if (fresh(t)) add(others, "text", "まだ旅の途中（あとで）", () => answerTour(t, t.from, "旅が終わったころに、また出します"));
+  add(others, "text", t.trip ? "このままにする" : "作らない", () => dropTour(t));
+  card.append(others);
+  return [card];
+}
+const dropTour = (t) => answerTour(t, "no", t.trip ? "期間はこのままにします。もう提案しません" : "この旅は、もう提案しません");
+
+/** 返事を日記に残す。「作らない」はその旅の、「まだ途中」はいま書いてある中の、いちばん後の日記に付ける */
+async function answerTour(t, tour, message) {
+  const today = todayKey();
+  const id = (tour === "no" ? t.last : entries.filter((e) => e.date >= t.end && e.date <= today).sort(inOrder).at(-1)).id;
+  const write = async (value) => {
+    const { tour: was, ...rest } = entries.find((e) => e.id === id) ?? {};
+    if (!rest.id) return null;
+    const next = { ...rest, ...(value && { tour: value }), updatedAt: stamp(rest) };
+    if (!(await attempt(() => db.put("entries", next)))) return null;
+    entries = merge(entries, [next]);
+    refresh();
+    return { was };
+  };
+  const done = await write(tour);
+  if (done) toast(message, "元に戻す", () => write(done.was));
+}
+
+/** 「ふりかえり」の、まだまとめていない旅 */
+function renderTours(searching) {
+  const list = searching ? [] : toursNow().toReversed();
+  $("tour-list").hidden = !list.length;
+  const row = (t) => {
+    const box = el("div", "tour"), about = el("p", "", t.trip ? t.trip.title : spanText(t));
+    about.append(el("small", "", t.trip ? `${spanText(t.trip)} → ${spanText(t)}` : [tourLength(t), ...tourPlaces(t.start, t.end)].join("・")));
+    const no = button("text", t.trip ? `「${t.trip.title}」の期間はこのままにする` : `${tourDay(t.start)}からの旅は、まとめを作らない`, () => dropTour(t));
+    const yes = button("text primary", t.trip ? `「${t.trip.title}」の期間を直す` : `${tourDay(t.start)}からの旅のまとめを作る`, () => makeTour(t));
+    no.textContent = t.trip ? "そのまま" : "作らない";
+    yes.textContent = t.trip ? "直す" : "作る";
+    box.append(about, no, yes);
+    return box;
+  };
+  const part = (title, some) => some.length ? [el("small", "", title), ...some.map(row)] : [];
+  $("tour-list").replaceChildren(...part("まだまとめていない旅", list.filter((t) => !t.trip)), ...part("期間が日記と違うまとめ", list.filter((t) => t.trip)));
+}
+
+/** その期間によく出てくる地名。ふだんから書いている地名は除く */
+function tourPlaces(start, end) {
+  const bare = (name) => { const s = name.replace(/(?:駅|港|空港|温泉|城|市|町|海岸|公園)$/, ""); return s.length > 1 ? s : name; };
+  const before = addDays(start, -60), usual = new Map(), here = new Map();
+  for (const e of entries) {
+    if (e.date < before || e.date > end) continue;
+    for (const name of new Set(areasIn(e.text).map((x) => bare(x.name)))) {
+      if (e.date >= start) here.set(name, (here.get(name) ?? 0) + 1);
+      else usual.set(name, (usual.get(name) ?? new Set()).add(e.date));
+    }
+  }
+  return [...here].filter(([name]) => (usual.get(name)?.size ?? 0) < 3).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([name]) => name);
+}
+function tourNames(start, end) {
+  const places = tourPlaces(start, end);
+  return places.length ? [`${places[0]}の旅`, ...places] : [];
+}
+
+/* カレンダーで、はじまりの日とおわりの日を押して作る */
+function pickRange(key) {
+  if (!ranging.start || ranging.closed) ranging = { start: key, end: key };
+  else ranging = { start: key < ranging.start ? key : ranging.start, end: key < ranging.start ? ranging.start : key, closed: true };
+  renderWeeks();
+}
+function renderRange() {
+  document.body.classList.toggle("ranging", !!ranging);
+  $("range-bar").hidden = !ranging;
+  if (!ranging) return;
+  const { start, end, closed } = ranging;
+  $("range-ask").textContent = !start ? "はじまりの日を押してください" : !closed ? "おわりの日を押してください" : "この期間でまとめを作りますか？";
+  $("range-days").textContent = !start ? "\u00a0" : start === end ? `${tourDay(start)}・日帰り` : `${tourDay(start)}〜${tourDay(end)}・${dayNumber(start, end)}日間`;
+  $("range-go").disabled = !start;
+}
+function stopRange() { ranging = null; renderWeeks(); }
+$("month-make").addEventListener("click", () => { ranging = {}; renderWeeks(); });
+$("range-stop").addEventListener("click", stopRange);
+$("range-go").addEventListener("click", () => {
+  const { start, end } = ranging;
+  stopRange();
+  openTripEditor(null, toursNow().find((t) => t.start === start && t.end === end) ?? { start, end });
+});
+document.addEventListener("keydown", (e) => { if (ranging && e.key === "Escape" && !document.querySelector("dialog[open]")) stopRange(); });
 
 $("open-trips").addEventListener("click", () => { dropWay(); $("unit-query").value = ""; tabAt = {}; renderUnits(); $("trips").showModal(); });
 $("unit-query").addEventListener("input", () => { tabAt = {}; renderUnits(); });
@@ -2139,6 +2359,15 @@ async function findRest() {
   if (links() !== before) draw();
   renderBackupState();
   await bitByBit(spotsIn); // 「さがす」「ふりかえり」をはじめて開くときのために
+  const recent = addDays(todayKey(), -TOUR_SPAN);
+  await bitByBit((e) => { if (e.date >= recent) readTour(e); });
+  toursReady = true;
+  if (toursNow().length) {
+    const box = $("timeline"), low = !newestFirst && selected === todayKey() && box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+    draw();
+    if (low) box.scrollTop = box.scrollHeight; // 今日のいちばん下を見ていたら、カードも見えるように
+    if ($("trips").open) renderUnits();
+  }
   if (typoCheck.isOn()) await typoCheck.readNames().catch(() => {}); // 読めなければ、日記だけを手本にする
   if (typoCheck.isOn()) await bitByBit(typoCheck.learn); // はじめて送るときに待たせないように
 }
@@ -3546,7 +3775,7 @@ async function importBackup(file) {
     if (data.app !== "nikki" || !data.entries.every(isEntry) || !data.trips.every(isTrip) || !data.spots.every(isSpot)) throw new Error("not a nikki backup");
     look = data.look;
     newEntries = newerThan(entries, data.entries)
-      .map(({ id, date, time, timeSet, text, photos, star, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), createdAt, updatedAt }, cleanFixes(fixes)));
+      .map(({ id, date, time, timeSet, text, photos, star, tour, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), ...((tour === "no" || isDateKey(tour)) && { tour }), createdAt, updatedAt }, cleanFixes(fixes)));
     newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)

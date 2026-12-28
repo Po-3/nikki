@@ -1038,3 +1038,55 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 #skips .row { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 #skips .row button { flex: none; width: auto; margin: 4px 0; padding: 0 14px; font-size: 14px; }
 #skips .row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- まだまとめていない旅 ---------- */
+.tour-card { display: grid; gap: 2px; margin: 16px 0 12px; padding: 14px 16px 10px; border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: var(--shade); }
+.tour-card small { font-size: 14px; line-height: 1.6; color: var(--sub); }
+.tour-card strong { font-size: 17px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.tour-card > .text { width: 100%; margin-top: 10px; }
+.tour-card .row { flex-wrap: wrap; justify-content: center; gap: 0 8px; margin-top: 6px; }
+.tour-card :is(small, strong) span { display: inline-block; margin-right: 5px; }
+.tour-card .row .text { flex: 1 1 auto; padding: 0 8px; font-size: 14px; white-space: nowrap; }
+.kb #app:has(#composer:focus-within) .tour-card { display: none; } /* 書いている間は、直前の日記が見えるように */
+#tour-list { margin: 10px 0 18px; padding: 12px 14px 4px; border-radius: 16px; background: var(--soft); color: var(--ink); }
+#tour-list > small { font-size: 14px; color: var(--soft-ink); }
+.tour { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+.tour + .tour { border-top: 1px solid var(--soft-line); }
+.tour p { flex: 1; min-width: 0; margin: 0; font-size: 16px; line-height: 1.45; }
+.tour p small { display: block; font-size: 13px; color: var(--soft-ink); }
+.tour .text { flex: none; padding: 0 14px; font-size: 15px; background: var(--card); }
+.tour .text.primary { background: var(--sun); color: var(--sun-ink); }
+#trip-names { margin: 0; padding: 0; }
+#month-make { display: none; margin: 2px auto 4px; min-height: 40px; padding: 0 18px; border-radius: 20px; background: var(--card); color: var(--ink); font-size: 15px; box-shadow: inset 0 0 0 1px var(--line); }
+.month-view:not(.month-list, .ranging) #month-make { display: block; }
+.kb #app:has(#composer:focus-within) #month-make { display: none; }
+#range-bar { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--card); color: var(--ink); box-shadow: 0 -1px 0 var(--line); }
+#range-bar small { display: block; font-size: 14px; line-height: 1.6; color: var(--sub); }
+#range-bar strong { font-size: 18px; line-height: 1.5; }
+#range-bar .row { gap: 10px; margin-top: 8px; }
+.ranging #composer { display: none; }
+.month-view .week .day.ranged::before { content: ""; position: absolute; top: 2px; bottom: 2px; height: auto; left: 0; right: 0; border-radius: 0; background: var(--sun) !important; } /* まとめのある日に重なっても、選んだ色を見せる */
+.month-view .week .day.ranged.range-start::before { left: 3px; border-radius: 12px 0 0 12px; }
+.month-view .week .day.ranged.range-end::before { right: 3px; border-radius: 0 12px 12px 0; }
+.month-view .week .day.ranged.range-start.range-end::before { border-radius: 12px; }
+.day.ranged b { color: var(--sun-ink); font-weight: 600; }
+/* まとめの編集。下に日記を並べて、見ながら期間を決める */
+#trip-editor { height: 100%; }
+#trip-editor[open] { display: flex; flex-direction: column; overflow: hidden; }
+#trip-form { flex: 1; min-height: 0; grid-template-rows: auto; grid-auto-rows: auto; display: flex; flex-direction: column; gap: 10px; }
+#trip-form > *, #trip-form > #trip-name { flex: none; }
+#trip-form > p { margin: 0; line-height: 1.55; }
+#trip-form > #trip-picks { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -14px; padding: 0 14px 14px; border-block: 1px solid var(--line); }
+#trip-picks h3 { margin: 12px 0 4px; font-size: 14px; font-weight: 600; color: var(--sub); }
+#trip-picks > p { padding: 20px 0; text-align: center; }
+.span-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border-left: 4px solid transparent; text-align: left; font-size: 15px; line-height: 1.45; color: var(--sub); }
+.span-row.in { border-left-color: var(--sun); background: var(--soft); color: var(--ink); }
+.span-row b { flex: none; width: 46px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.span-row span { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.span-row i { display: inline-block; margin-right: 6px; padding: 0 8px; border-radius: 10px; background: var(--sun); color: var(--sun-ink); font-size: 12px; font-style: normal; line-height: 20px; }
+.span-row img { flex: none; width: 36px; height: 36px; border-radius: 6px; object-fit: cover; }
+.pick-set { padding: 6px 8px 10px 60px; }
+.pick-set .text { flex: 1; }
+#pick-middle { width: 100%; margin: 12px 0 0; }
+.kb #trip-form > p { display: none; }
+#trip-picks:focus { outline: 0; }
