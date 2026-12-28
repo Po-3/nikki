@@ -1,6 +1,6 @@
 // スポット（場所の名前）。日記とは「本文に名前が出てくるか」だけでつながる。
 // なので、登録する前に書いた日記も、あとから自動でつながる。
-// { id, name, aliases: [ほかの呼び方], excluded: [訪問に数えない日記の id], updatedAt }
+// { id, name, aliases: [ほかの呼び方], excluded: [訪問に数えない日記の id], again: [同じ日でも、別の1回として数える日記の id]（なければ無し）, updatedAt }
 // 登録していなくても、場所の名前らしいものは自動で見つけて並べる（auto が付く。保存はしない）。
 // 「場所ではない」としたものは { ..., hidden: true } で保存し、もう出さない
 import { normalize, flatten } from "./search.js";
@@ -111,25 +111,41 @@ function writtenIn(entries) {
 }
 
 /**
- * 訪問（新しい順）。1回分は、行った日の並び（新しい順）。同じ日に何度書いても1回。
+ * 訪問（新しい順） [{ days: 行った日（新しい順）, list: 数えた日記 }]。同じ日に何度書いても1回。
  * 同じ「まとめ」の中なら、何日に分かれても1回（道の駅に着いて車中泊し、次の日に出発したときなど）。
- * 先の予定と「数えない」にしたものは除く。tripOf は、日記の入っているまとめを返す（なければ undefined）
+ * ただし「別の1回」とした日記（spot.again）からは、新しい1回が始まる。
+ * 先の予定と「数えない」にしたものは除く。tripOf は、日記の入っているまとめを返す（なければ undefined）。inOrder は、日記を古い順に並べる比べ方
  */
-export function visitsTo(spot, entries, today, tripOf) {
+export function visitsTo(spot, entries, today, tripOf, inOrder) {
+  const list = (writtenIn(entries).get(spot.id) ?? []).filter((e) => e.date <= today && !spot.excluded.includes(e.id));
   const days = new Map(); // 行った日 → まとめ
-  for (const e of writtenIn(entries).get(spot.id) ?? []) {
-    if (e.date > today || spot.excluded.includes(e.id)) continue;
+  for (const e of list) {
     const trip = tripOf(e), other = days.get(e.date);
     // 出発の前や帰宅のあとにも書いた日は、まとめのほうに入れる。1日に2つのまとめがあれば、先に始まったほう
     if (!other || (trip && trip.start < other.start)) days.set(e.date, trip);
   }
-  const visits = new Map();
-  for (const [day, trip] of [...days].sort(([a], [b]) => b.localeCompare(a))) {
-    const key = trip?.id ?? day;
-    if (!visits.has(key)) visits.set(key, []);
-    visits.get(key).push(day);
-  }
-  return [...visits.values()];
+  const groups = Map.groupBy(list, (e) => days.get(e.date)?.id ?? e.date);
+  const again = new Set(spot.again);
+  const visits = [...groups.values()].flatMap((group) => {
+    if (!group.some((e) => again.has(e.id))) return [group];
+    const parts = [];
+    for (const e of group.toSorted(inOrder)) if (!parts.length || again.has(e.id)) parts.push([e]); else parts.at(-1).push(e);
+    return parts.reverse(); // 同じ日の中でも、新しい順
+  });
+  return visits.map((part) => ({ days: [...new Set(part.map((e) => e.date))].sort().reverse(), list: part }))
+    .sort((a, b) => b.days[0].localeCompare(a.days[0]));
+}
+
+const LEFT = /^[\s、]*(?:を|から)?[\s、]*(?:出発|出た|出る|出て|発(?![売見表券送])|後に|あとに|離れ|帰)/;
+const ANYWHERE = /^(?:駐車場|ホテル|旅館|センター|病院|薬局|公園|駅|市役所|役場|図書館)$/; // どこのことか分からない、ふつうの言葉
+/** その日のうちに、別の場所をはさんで、また書いた日記か。「〇〇を出発」のような、そこを離れた記録は除く。day は、その日の日記（古い順） */
+export function cameBack(spot, entry, day) {
+  if (ANYWHERE.test(spot.name)) return false;
+  const at = day.indexOf(entry), here = spotsIn(entry), first = here.findIndex((x) => x.spot.id === spot.id);
+  const last = day.findLastIndex((e, i) => i < at && mentions(e, spot));
+  if (first < 0 || last < 0 || LEFT.test(ownWords(entry.text).slice(here[first].to))) return false;
+  const before = spotsIn(day[last]);
+  return first > 0 || day.slice(last + 1, at).some((e) => spotsIn(e).length) || before.at(-1).spot.id !== spot.id;
 }
 
 const STOP = "\\s@＠、。，．,!！?？()（）「」『』【】\\[\\]/:：;；\"'…";

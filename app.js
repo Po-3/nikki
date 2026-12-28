@@ -7,7 +7,7 @@ import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./sto
 import { guard, keepKeyboard } from "./rescue.js";
 import * as typoCheck from "./typos.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
-import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitsTo, takeTags, tagAt, MIN_NAME } from "./spots.js";
+import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitsTo, cameBack, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
@@ -1181,6 +1181,7 @@ $("composer").addEventListener("submit", async (e) => {
   else if (see) toast(`${formatDate(entry.date)} ${entry.time} に入れました`, ...see);
   const [same, n] = fixSame(did);
   if (n) await changeEntries(same, `「なおし」にあった同じ打ち間違い${n}件も直しました`);
+  askAgain(entry, added);
   navigator.storage?.persist?.().catch(() => {});
 });
 
@@ -1508,8 +1509,10 @@ function tripOf(e) {
   if (!tripsBy.found.has(e)) tripsBy.found.set(e, tripsBy.list.find((t) => inTrip(t, e)));
   return tripsBy.found.get(e);
 }
-/** スポットへの訪問（新しい順）。1回分は、行った日の並び（新しい順） */
-const visitsOf = (spot) => visitsTo(spot, entries, todayKey(), tripOf);
+/** スポットへの訪問（新しい順） [{ days: 行った日（新しい順）, list: 数えた日記 }] */
+const visitsOf = (spot) => visitsTo(spot, entries, todayKey(), tripOf, inOrder);
+/** その訪問の、はじめの日記 */
+const firstOf = (visit) => visit.list.reduce((a, b) => (inOrder(b, a) < 0 ? b : a));
 /** 一覧に付けるラベル。まとめに入っている日記はまとめの名前、ふだんの日記は「日記」 */
 const whereTags = (e) => {
   const inTrips = trips.filter((t) => inTrip(t, e)).map((t) => ["in-trip", t.title]);
@@ -2392,7 +2395,29 @@ function announceSpots(entry, added) {
   const spot = spotsIn(entry)[0]?.spot;
   if (!spot || entry.date > todayKey()) return;
   const visits = visitsOf(spot);
-  if (visits.length > 1 && visits[0][0] === entry.date) toast(`${spot.name}は${visits.length}回目。前回は${formatDate(visits[1][0])}`, "見る", () => openSpot(spot.id));
+  if (visits.length > 1 && visits[0].days[0] === entry.date) toast(`${spot.name}は${visits.length}回目。前回は${formatDate(visits[1].days[0])}`, "見る", () => openSpot(spot.id));
+}
+
+/** 同じ日に、別の場所をはさんでまた行ったようなら、その日の2回目として数えるかを聞く。答えなければ1回のまま */
+function askAgain(entry, added) {
+  if (added.length || entry.date > todayKey()) return;
+  const day = entries.filter((e) => e.date === entry.date).sort(inOrder);
+  const spot = [...new Set(spotsIn(entry).map((x) => x.spot))].find((s) => cameBack(s, entry, day));
+  if (!spot) return;
+  const visits = visitsOf(spot), now = visits.findIndex((v) => v.list.includes(entry));
+  if (now < 0 || firstOf(visits[now]) === entry) return;
+  const nth = visits.slice(now).filter((v) => v.days.includes(entry.date)).length + 1; // その日の何回目か
+  const when = entry.date === todayKey() ? "今日" : dayText(entry.date);
+  toast(`${spot.name}は、${when}もう書いています。\n${when}の${nth}回目として数えますか？`, `${nth}回目として数える`, async () => {
+    if (await setAgain(spot.id, entry.id, true)) toast(`${when}の${nth}回目として数えました`, "元に戻す", () => setAgain(spot.id, entry.id, false));
+  }, ["数えない", () => {}]);
+}
+/** この日記からを、別の1回として数えるか */
+function setAgain(id, entryId, on) {
+  const spot = spots.find((s) => s.id === id);
+  if (!spot) return false;
+  const { again = [], ...rest } = spot, next = [...again.filter((x) => x !== entryId), ...(on ? [entryId] : [])];
+  return updateSpot({ ...rest, ...(next.length && { again: next }) });
 }
 
 /** 「@」を打っている間、登録済みの名前と「登録」を出す */
@@ -2410,7 +2435,7 @@ function suggestSpots(area, box) {
     };
     const items = spots
       .filter((s) => !words.length || [s.name, ...s.aliases].some((n) => matches(n, words)))
-      .map((s) => ({ s, last: visitsOf(s)[0]?.[0] ?? "" }))
+      .map((s) => ({ s, last: visitsOf(s)[0]?.days[0] ?? "" }))
       .sort((a, b) => b.last.localeCompare(a.last))
       .slice(0, 12)
       .map(({ s }) => {
@@ -2466,7 +2491,7 @@ function renderSpots() {
   const all = spots
     .map((s) => ({ s, found: words.length ? searchUnit([s.name, ...s.aliases], candidates.get(s.id) ?? [], words) : undefined }))
     .filter((x) => x.found !== null)
-    .map((x) => ({ ...x, visits: visitsOf(x.s) })).map((x) => ({ ...x, last: x.visits[0]?.[0] ?? "" }));
+    .map((x) => ({ ...x, visits: visitsOf(x.s) })).map((x) => ({ ...x, last: x.visits[0]?.days[0] ?? "" }));
   const kinds = renderSpotFilters(all);
   const list = kinds.filter(({ s }) => !spotKind || kindOf(s) === spotKind);
   const recent = (a, b) => b.last.localeCompare(a.last) || a.s.name.localeCompare(b.s.name, "ja");
@@ -2498,7 +2523,8 @@ function renderSpot() {
   const spot = spots.find((s) => s.id === spotId);
   if (!spot) return $("spot").close();
   const today = todayKey();
-  const visits = visitsOf(spot), days = visits.flat().sort().reverse();
+  const visits = visitsOf(spot), days = [...new Set(visits.flatMap((v) => v.days))].sort().reverse();
+  const starts = new Set(visits.map(firstOf)); // それぞれの訪問の、はじめの日記
   $("spot-title").textContent = spot.name;
   $("spot-auto").hidden = !spot.auto;
   const fact = (label, value, note) => {
@@ -2527,7 +2553,7 @@ function renderSpot() {
       day = e.date;
       const heading = button("trip-day", "", () => goToDay(e.date));
       heading.textContent = formatDate(day);
-      const nth = visits.length - visits.findIndex((v) => v.includes(day)); // 同じまとめの日は、同じ回になる
+      const nth = visits.flatMap((v, i) => (v.days.includes(day) ? [visits.length - i] : [])).reverse().join("・"); // 同じまとめの日は同じ回、1日に2回行った日は「4・5回目」
       heading.append(el("small", "", days.includes(day) ? `${nth}回目` : day > today ? "これから" : "数えない"));
       nodes.push(heading);
     }
@@ -2540,7 +2566,14 @@ function renderSpot() {
         ...spot, excluded: excluded ? spot.excluded.filter((id) => id !== e.id) : [...spot.excluded, e.id],
       }));
       toggle.textContent = excluded ? "訪問に数える" : "訪問に数えない";
-      nodes.push(toggle);
+      const again = !!spot.again?.includes(e.id), toggles = el("div", "count-toggles");
+      toggles.append(toggle);
+      if (!excluded && (again || !starts.has(e))) {
+        const more = button("count-toggle", "", () => setAgain(spot.id, e.id, !again));
+        more.textContent = again ? "前と同じ1回にする" : "別の1回として数える";
+        toggles.append(more);
+      }
+      nodes.push(toggles);
     }
   }
   $("spot-days").replaceChildren(...(nodes.length ? nodes : [el("p", "", "この場所が出てくる日記はまだありません。")]));
@@ -2987,7 +3020,7 @@ function renderYearPage() {
   const list = entries.filter((e) => e.date.startsWith(y) && e.date <= today).sort(inOrder);
   const tripsIn = trips.filter((t) => t.start.startsWith(y) && t.start <= today).sort((a, b) => a.start.localeCompare(b.start));
   const visits = spots.map((s) => ({ s, visits: visitsOf(s) }))
-    .map(({ s, visits }) => ({ s, now: visits.filter((v) => v.some((d) => d.startsWith(y))).length, first: visits.flat().sort()[0] })).filter((x) => x.now);
+    .map(({ s, visits }) => ({ s, now: visits.filter((v) => v.days.some((d) => d.startsWith(y))).length, first: visits.flatMap((v) => v.days).sort()[0] })).filter((x) => x.now);
   $("year-title").textContent = `${y}年`;
   $("year-prev").disabled = !entries.some((e) => e.date < y);
   $("year-next").disabled = y >= today.slice(0, 4);
@@ -3789,7 +3822,7 @@ async function importBackup(file) {
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)
       .filter((x) => { const s = findByName(x.name); return !s || s.auto || s.id === x.id; })
-      .map(({ id, name, aliases, excluded, hidden, pref, updatedAt }) => ({ id, name, aliases, excluded, ...(hidden === true && { hidden }), ...(PREFS.includes(pref) && { pref }), updatedAt }));
+      .map(({ id, name, aliases, excluded, again, hidden, pref, updatedAt }) => ({ id, name, aliases, excluded, ...(Array.isArray(again) && again.length && { again: again.filter((x) => typeof x === "string") }), ...(hidden === true && { hidden }), ...(PREFS.includes(pref) && { pref }), updatedAt }));
     newSkips = newerThan(skips, (Array.isArray(data.skips) ? data.skips : []).filter((x) => x && typeof x.word === "string" && x.word && typeof x.core === "string" && x.core && x.id === `skip:${x.core}` && Number.isFinite(x.updatedAt)))
       .map(({ id, word, core, updatedAt }) => ({ id, word, core, updatedAt }));
     // 打ち間違いの候補 [{ id: 日記, from, to }]。前に出したもの、無視した所、もう直っているものは足さない
