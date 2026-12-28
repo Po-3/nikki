@@ -1,14 +1,16 @@
 // 送る前に、打ち間違いかもしれない所を探す。候補は { from, to }（from は文の中にある言葉、to は直したあとの言葉）。
-// 手本にするのは、これまでの自分の日記（見つけ方は typomodel.js）と、駅・町・施設の名前の一覧（names.js）。
+// 手本にするのは、これまでの自分の日記（見つけ方は typomodel.js）、駅・町・施設の名前とカタカナ語の一覧（names.js）、
+// 一般によくある書き間違いの表（mistakes.js）。
 // すべてこの端末の中で調べ、文はどこにも送らない。
 // 「無視する」を押した言葉は { id, word, core, updatedAt } で保存し、どの日記でも、どの端末でも、もう提案しない
 import { makeModel, look, even, evenMap } from "./typomodel.js";
 import { makeNames, addNames, findNames } from "./names.js";
+import { commonMistakes } from "./mistakes.js";
 import { urlsIn } from "./links.js";
 
 const OFF_KEY = "nikki-typo-off";
 const MAX_TEXT = 1000; // これより長い文（貼り付けなど）は調べない
-const MOST = 3;        // 一度に出す数
+const MOST = 10;       // 一度に出す数。画面に入りきらない分は、欄の中で送って見る
 
 export const isOn = () => { try { return localStorage.getItem(OFF_KEY) !== "1"; } catch { return true; } };
 export const turn = (on) => { try { on ? localStorage.removeItem(OFF_KEY) : localStorage.setItem(OFF_KEY, "1"); } catch { /* 開き直すと戻る */ } };
@@ -36,13 +38,17 @@ let names = null;
 /** 名前の一覧を読む。まだ読めていない間は、日記だけを手本にする */
 export async function readNames() {
   if (names) return;
-  const res = await fetch("./names.txt");
-  if (res.ok) names = makeNames((await res.text()).split("\n"));
+  const [list, yomi, kana] = await Promise.all(["names", "yomi", "kana"].map(async (file) => {
+    const res = await fetch(`./${file}.txt`);
+    if (!res.ok) throw new Error(`${file}.txt ${res.status}`);
+    return (await res.text()).split("\n");
+  }));
+  names = makeNames(list, { yomi, kana });
 }
 
 /**
  * そろえた文 t の候補を、確からしい順に返す。{ at, cut, put } は直す所、a・b があれば見せる範囲。
- * 「なおし」と同じ間違い → 「っ」の抜け → 名前の間違い → ふだんの書き方との違い、の順。
+ * 「なおし」と同じ間違い → よくある書き間違い → 「っ」の抜け → 名前の間違い → ふだんの書き方との違い、の順。
  * 一覧にある正しい名前の中は、見慣れなくても直さない。learned は、「なおし」で直したものと、まだ並んでいる候補 [{ from, to }]（wide の形）
  */
 export function spot(model, names, corpus, t, written, learned = []) {
@@ -57,12 +63,25 @@ export function spot(model, names, corpus, t, written, learned = []) {
     }
     return found;
   });
-  const usual = [...again, ...look(model, t, corpus)];
+  const common = commonMistakes(t).map((x) => ({ ...x, ...readable(t, x.at, x.at + x.cut) }));
+  const usual = [...again, ...common, ...look(model, t, corpus, names?.same)];
   if (!names) return usual;
   const { sure, found } = findNames(names, t, written);
   const inName = ({ at, cut }) => sure.some(([a, b]) => b - a >= 4 && a <= at && at + cut <= b);
-  const first = (x) => x.kind === "again" || x.kind === "dropped";
+  const first = (x) => x.kind === "again" || x.kind === "common" || x.kind === "dropped";
   return [...usual.filter(first), ...found, ...usual.filter((x) => !first(x) && !inName(x))];
+}
+
+/** 「写真を取った」のように、前の言葉まで見ないと分からない間違いを、分かる長さで見せる範囲 */
+function readable(t, at, end) {
+  const word = /[\p{sc=Han}々ァ-ヴーA-Za-z0-9]/u, kana = /[ぁ-ん]/;
+  let a = at, b = end;
+  if (end - at < 4) {
+    if (a > 0 && /[はがもをにとの]/.test(t[a - 1]) && word.test(t[a - 2] ?? "")) a--;
+    while (a > 0 && at - a < 6 && word.test(t[a - 1]) && (/[はがもをにとの]/.test(t[a]) || word.test(t[a]))) a--;
+    while (b < t.length && b - end < 2 && kana.test(t[b])) b++;
+  }
+  return { a, b };
 }
 
 const KINDS = ["ァ-ヴー", "\\p{sc=Han}々ヶ", "A-Za-z0-9"].map((set) => ({ is: new RegExp(`[${set}]`, "u"), alone: (w) => new RegExp(`(?<![${set}])${w}(?![${set}])`, "gu") }));
@@ -105,7 +124,7 @@ export function findTypos(text, entries, spots = [], learned = []) {
   catchUp(entries);
   if (!model) return [];
   corpus ??= entries.map((e) => even(e.text)).join("\n");
-  if (names) addNames(names, spots.map(even), true);
+  if (names) addNames(names, spots.map(even), { mine: true });
   const { t, from, to } = evenMap(text), taken = urlsIn(text), found = [];
   const written = (s) => corpus.split(s).length - 1;
   for (const { at, cut, put, u, kind, ...whole } of spot(model, names, corpus, t, written, learned.map((f) => ({ from: even(f.from), to: even(f.to) })))) {

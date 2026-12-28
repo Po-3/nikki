@@ -2507,8 +2507,8 @@ function showCopied() {
 }
 /** 写した所の続きから見せる。まだ写していなければ、いちばん上から */
 function toCopied() {
-  const line = $("copying-text").querySelector(".copied");
-  $("copying").scrollTop = line ? line.offsetTop - $("copying").clientHeight * 0.3 : 0;
+  const box = $("copying-text"), line = box.querySelector(".copied");
+  box.scrollTop = line ? line.offsetTop - box.offsetTop - box.clientHeight * 0.3 : 0;
 }
 $("copying-text").addEventListener("click", (e) => {
   const row = e.target.closest("[data-id]");
@@ -2519,10 +2519,16 @@ function copyBeside(way) {
   const days = [...writtenDays()].sort();
   return way < 0 ? days.findLast((d) => d < copyDay) : days.find((d) => d > copyDay);
 }
-for (const [name, way] of [["prev", -1], ["next", 1]]) $(`copying-${name}`).addEventListener("click", () => {
+function turnCopying(way) {
   copyDay = copyBeside(way) ?? copyDay;
   renderCopying();
   toCopied();
+}
+for (const [name, way] of [["prev", -1], ["next", 1]]) $(`copying-${name}`).addEventListener("click", () => turnCopying(way));
+sideTurn($("copying-text"), $("copying-sign"), {
+  usable: () => true,
+  name: (way) => { const d = copyBeside(way); return d && (d === todayKey() ? "今日" : dayText(d)); },
+  go: turnCopying,
 });
 /** その日の文を、朝から順に1件1行で並べる。時刻は左にそろえる。書いたことばは変えず、文の中の改行だけ空きに替える（長いURLはサイトの名前にする）。
     写真も、その時刻の所に小さく挟む。文に書いていないこと（買った駅弁など）を、書き忘れないように */
@@ -2561,10 +2567,10 @@ function openCopying(day) {
   copyDay = day;
   renderCopying();
   $("copying").showModal();
-  if (copyTop) $("copying").scrollTop = copyTop; else toCopied();
+  if (copyTop) $("copying-text").scrollTop = copyTop; else toCopied();
   stayAwake();
 }
-$("copying").addEventListener("scroll", () => { if ($("copying").open) copyTop = $("copying").scrollTop; }, { passive: true });
+$("copying-text").addEventListener("scroll", () => { if ($("copying").open) copyTop = $("copying-text").scrollTop; }, { passive: true });
 
 /* 書き写している間は、画面が暗くならないようにする。ほかのアプリへ移ると外れるので、戻ったときに頼み直す */
 let awake = null;

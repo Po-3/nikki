@@ -73,8 +73,9 @@ const FAR = 110;    // ここまで下げて離したら閉じる（px）
 const FAST = 0.35;  // すばやく払ったときは、短くても閉じる（px/ミリ秒）
 const SETTLE = 200; // 閉じる・戻る動きの長さ（ミリ秒）
 
-/** 触った所から画面までの間に、上へ動かしてある一覧があるか（あれば、下への動きは一覧を戻す動き） */
+/** 触った所から画面までの間に、上へ動かしてある一覧があるか（あれば、下への動きは一覧を戻す動き）。見出しは動かないので、いつでも画面を引ける */
 function scrolledUp(target, sheet) {
+  if (target.closest(".sheet-head")) return false;
   for (let box = target; box; box = box.parentElement) {
     if (box.scrollTop > 0) return true;
     if (box === sheet) return false;
@@ -88,7 +89,7 @@ function inSideways(target, end) {
 }
 
 /** 下へ払って閉じる。写真は指についてきて、後ろの画面が透けて見える。拡大しているときは働かない。
-    sheet なら、下から出てくる画面。一覧がいちばん上にあるときだけ働き、縮まずに下がる */
+    sheet なら、下から出てくる画面。見出しか、いちばん上まで戻した一覧を引いたときに働き、縮まずに下がる */
 export function pullToClose(viewer, track, sheet = false) {
   let from = null;     // 触り始めた所
   let pulling = false; // 下へ引いている途中か
@@ -208,22 +209,23 @@ export function pinchSteps(box, list, { usable, next }) {
 const EDGE = 24; // 画面の端から始まる動きは、端末の「戻る」に任せる（px）
 
 /**
- * 日記の欄を横に払って、前後の日へめくる。欄は指についてくる。
+ * 日記の欄（一覧と「つなげて見る」）を横に払って、前後の日へめくる。欄は指についてくる。
  * usable() が false の間は働かない。name(向き) は行き先の名前（無ければ ""）、go(向き) でそこへ移る。向きは -1 が前、1 が次
  */
 export function sideTurn(box, sign, { usable, name, go }) {
-  let from = null, turning = false, trail = [], timer = 0;
+  let from = null, turning = false, trail = [], timer = 0, names = {};
+  const nameOf = (way) => (names[way] ??= name(way)); // 指が動くたびに全部の日記から探さないように、触っている間は控えておく
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   const enough = (x) => Math.abs(x) > box.clientWidth * 0.24;
   const draw = (x) => {
-    const way = x > 0 ? -1 : 1, to = x ? name(way) : "";
+    const way = x > 0 ? -1 : 1, to = x ? nameOf(way) : "";
     box.style.transform = x ? `translateX(${to ? x : x * 0.2}px)` : "";
     sign.hidden = !to;
     if (!to) return;
-    const r = box.parentElement.getBoundingClientRect(), t = box.getBoundingClientRect();
+    const page = box.parentElement, r = page.getBoundingClientRect(), t = box.getBoundingClientRect();
     sign.textContent = to;
     sign.className = (way < 0 ? "before" : "after") + (enough(x) ? " ready" : "");
-    sign.style.top = `${(t.top + t.bottom) / 2 - r.top}px`;
+    sign.style.top = `${(Math.max(t.top, r.top) + Math.min(t.bottom, r.bottom)) / 2 - r.top + page.scrollTop}px`; // 長い文でも、見えている所の真ん中に出す
     sign.style.opacity = Math.min(1, Math.abs(x) / 60);
   };
   const slide = (x, then) => {
@@ -239,6 +241,7 @@ export function sideTurn(box, sign, { usable, name, go }) {
     if (timer || e.touches.length > 1 || !usable() || x < EDGE || x > innerWidth - EDGE || inSideways(e.target, box)) { if (!timer) box.style.transform = ""; return; }
     from = { x, y };
     trail = [];
+    names = {};
   }, { passive: true });
   box.addEventListener("touchmove", (e) => {
     if (!from) return;
@@ -260,7 +263,7 @@ export function sideTurn(box, sign, { usable, name, go }) {
     const speed = first && e.timeStamp > first.t ? (x - first.x) / (e.timeStamp - first.t) : 0;
     stop();
     // 払ってから戻したときは、やめたとみなす
-    if (!name(way) || speed * way > 0.1 || !(enough(x) || (Math.abs(speed) > FAST && Math.abs(x) > 30))) return slide(0);
+    if (!nameOf(way) || speed * way > 0.1 || !(enough(x) || (Math.abs(speed) > FAST && Math.abs(x) > 30))) return slide(0);
     slide(-way * box.clientWidth, () => {
       go(way);
       if (calm.matches) return void (box.style.transform = "");

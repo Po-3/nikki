@@ -80,10 +80,12 @@ for (const form of [(s) => s, kata]) {
   for (const [kind, s] of Object.entries(PAIRS)) for (let i = 0; i < s.length; i += 2) { swap(form(s[i]), form(s[i + 1]), kind); swap(form(s[i + 1]), form(s[i]), kind); }
   for (const row of ROWS) for (const a of form(row)) for (const b of form(row)) swap(a, b, "flick");
 }
+/** 打ち間違えて入れ替わりやすい、かなどうしか（濁点・小さい字・同じキーの字） */
+export const isNearKana = (a, b) => !!swaps.get(a)?.has(b);
 const HIRA = [..."ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろわをんー"];
 const KATA = HIRA.map(kata);
 const isKana = (c) => /[ぁ-んァ-ヴー]/.test(c ?? "");
-const COST = { daku: 8, small: 8, flick: 10.5, double: 7, flip: 9.5, missing: 10.5, han: 9 }; // 起きにくい間違いほど大きい
+const COST = { daku: 8, small: 8, flick: 10.5, double: 7, flip: 9.5, missing: 10.5, han: 9, sound: 12 }; // 起きにくい間違いほど大きい
 
 /** i の所を1か所だけ直す方法 [消す文字数, 入れる文字, 種類] */
 function* edits(t, i) {
@@ -115,15 +117,15 @@ const DROPPED = [
 
 const SEEN = 25; // 元の形も書いたことがあるなら、直した形はその何倍も書いていること（前に同じ打ち間違いを送っていても見つけるため）
 const FLOOR = -2, FLOOR_SEEN = -14; // どれくらい自然になれば候補にするか。書いたことがある形は、そのぶん差が小さく出る
-const NEED = { han: 12 }; // 直した形を書いた回数。漢字は、似た別の言葉（地名など）のことが多いので厳しくする
+const NEED = { han: 12, sound: 3 }; // 直した形を書いた回数。漢字は、似た別の言葉（地名など）のことが多いので厳しくする
 const OFTEN = 4;
 
 /**
  * 直すと、ふだん書いているつながりになる所 [{ at, cut, put, gain, u }] を、確からしい順に返す。u は直した文。
  * 条件は「前後2文字まで含めた元の形を、ほとんど書いたことがない」「直した形は、5文字のつながりで何度も書いている」
- * corpus は、これまでの日記をつないだ文。漢字の取り違えの相手を、この中から探す
+ * corpus は、これまでの日記をつないだ文。漢字の取り違えの相手を、この中から探す。same は同じ読みの漢字（変換の間違いで入れ替わりやすい）
  */
-export function look(model, clean, corpus = "") {
+export function look(model, clean, corpus = "", same = null) {
   const t = EDGE + clean + EDGE, out = [], now = [];
   const easeNow = (i) => (now[i] ??= model.ease(t, i));
   const spanMax = (s, a, b, n) => { // a から b の手前までを含む n 文字のつながりの、いちばん多い回数
@@ -151,7 +153,7 @@ export function look(model, clean, corpus = "") {
     if (seen[1] <= 0 && isHan(t[at]) && corpus) {
       const near = [t.slice(Math.max(0, at - 2), at), t.slice(at + 1, at + 3)].map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const others = new Set([...corpus.matchAll(new RegExp(`${near[0]}([\\p{sc=Han}])${near[1]}`, "gu"))].map((m) => m[1]));
-      for (const c of others) if (c !== t[at] && c.length === 1) weigh(at, 1, c, "han", 0);
+      for (const c of others) if (c !== t[at] && c.length === 1) weigh(at, 1, c, same?.get(t[at])?.has(c) ? "sound" : "han", 0);
     }
   }
   for (const [shape, put] of DROPPED) for (const m of clean.matchAll(shape)) {
