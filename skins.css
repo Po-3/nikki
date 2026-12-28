@@ -104,6 +104,8 @@
   .lay-skin .entry .body > .photos { width: 84%; }
   .preview .entry .body > .photos { width: auto; }
   .lay-skin .entry .photos.one img { max-height: 320px; }
+  .lay-skin .entry .words .photos { border-radius: 10px; }
+  .lay-skin .entry .words .photos.one :is(button, img) { width: 100%; }
   .past-card:not(.big) { width: max-content; max-width: 86%; margin: 16px 0 18px; padding: 0; gap: 9px; background: none; align-items: flex-start; }
   .past-card:not(.big)::before { content: "昔の\A私"; white-space: pre; flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 16px; background: #fff; color: #3c5c8c; font-size: 11px; line-height: 1.25; font-weight: 700; }
   .past-card.big { border: 0; }

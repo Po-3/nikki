@@ -229,6 +229,7 @@ function urlLink({ url, name, movie, play }) {
 }
 
 function entryRow(entry) {
+  const isInside = (p) => p.inside && !FRAMELESS.includes(skin);
   const row = el("div", "entry");
   row.dataset.id = entry.id;
   const time = button("time", `${timeOf(entry)} を直す`, () => openEditor(entry));
@@ -255,12 +256,12 @@ function entryRow(entry) {
     words.append(entry.text.slice(at));
     if (late) words.append(sent);
     // 埋め込んだ写真は、文と同じ枠の中に入れる
-    const inside = entry.photos.filter((p) => p.inside);
+    const inside = entry.photos.filter(isInside);
     if (inside.length) words.append(photoGrid(entry, inside));
     body.append(words);
   }
   if (entry.photos.length) row.classList.add("with-photos");
-  const outside = entry.photos.filter((p) => !p.inside || !entry.text);
+  const outside = entry.photos.filter((p) => !isInside(p) || !entry.text);
   if (outside.length) body.append(photoGrid(entry, outside));
   if (late && !entry.text) body.append(sent);
   row.append(time, body);
@@ -363,6 +364,7 @@ if (!Object.hasOwn(LAYOUTS, layout)) layout = "standard";
 let newestFirst = setting("nikki-order", "old") === "new";
 /* 着せ替え。色と形は skins.css。「にっき」のほかは、並べ方も着せ替えに合わせて決まる */
 const SKINS = { nikki: "にっき", line: "LINE風", x: "X風", insta: "Instagram風", notion: "Notion風", discord: "Discord風", memo: "昔のiPhoneメモ風", duo: "Duolingo風", mixi: "昔のmixi風" };
+const FRAMELESS = ["insta", "memo"]; // 文に枠が無く、写真に決まった置き方がある着せ替え。枠の中の写真も、その置き方で出す
 let skin = setting("nikki-skin", "nikki");
 if (!Object.hasOwn(SKINS, skin)) skin = "nikki";
 const layoutNow = () => skin === "nikki" ? layout : "skin";
@@ -595,6 +597,12 @@ function photoTray(box, onChange) {
     set(next) { list = next; draw(); onChange(); },
   };
   return tray;
+}
+
+/** 文と一緒に付けた写真は、文と同じ枠の中に入れる。before は直す前の日記で、そのときから文の外にあった写真は動かさない */
+function framed(text, photos, before) {
+  const kept = new Set(before?.text ? before.photos.map((p) => p.id) : []);
+  return text ? photos.map((p) => (p.inside || kept.has(p.id) ? p : { ...p, inside: true })) : photos;
 }
 
 let photoTarget = null;
@@ -1152,7 +1160,7 @@ $("composer").addEventListener("submit", async (e) => {
   const added = tagged.names.map(newSpot);
   const place = draftPlace(), taken = when?.taken?.time === place.time;
   const did = made.filter((f) => tagged.text.includes(f.to)).map((f) => ({ ...f, done: true }));
-  const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos, ...(draftStar && { star: true }), ...(did.length && { fixes: did }), createdAt: now, updatedAt: now };
+  const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos: framed(tagged.text, photos), ...(draftStar && { star: true }), ...(did.length && { fixes: did }), createdAt: now, updatedAt: now };
   const ok = await attempt(() => db.putAll({ entries: [entry], spots: added }));
   sending = false;
   if (!ok) return;
@@ -1416,7 +1424,7 @@ $("edit-form").addEventListener("submit", async (e) => {
   const tagged = takeTags(text);
   const added = tagged.names.map(newSpot);
   const { timeSet, ...rest } = before;
-  const updated = { ...rest, date: $("edit-date").value, ...chosenTime($("edit-time").value.slice(0, 5), tagged.text), text: tagged.text, photos, updatedAt: now ? stamp(now) : revived(before).updatedAt };
+  const updated = { ...rest, date: $("edit-date").value, ...chosenTime($("edit-time").value.slice(0, 5), tagged.text), text: tagged.text, photos: framed(tagged.text, photos, before), updatedAt: now ? stamp(now) : revived(before).updatedAt };
   if (!(await attempt(() => db.putAll({ entries: [updated], spots: added })))) return;
   entries = merge(entries, [updated]);
   editFinished = true;
@@ -3240,7 +3248,7 @@ $("sorter-all").addEventListener("click", async () => {
   const made = sorting.groups.map((g) => {
     const tagged = takeTags(g.input.value.trim());
     tagged.names.forEach((n) => names.add(n));
-    return { id: newId(), date: g.date, ...chosenTime(g.time, tagged.text), text: tagged.text, photos: g.photos, ...(g.star && { star: true }), createdAt: at, updatedAt: at };
+    return { id: newId(), date: g.date, ...chosenTime(g.time, tagged.text), text: tagged.text, photos: framed(tagged.text, g.photos), ...(g.star && { star: true }), createdAt: at, updatedAt: at };
   });
   const added = [...names].map(newSpot);
   const ok = await attempt(() => db.putAll({ entries: made, spots: added }));
