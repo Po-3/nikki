@@ -102,15 +102,11 @@ export async function getEntries() {
 
 /**
  * 控えが元の日記と同じかを確かめる。{ all: 元の日記, wrong: 食い違っていたので控えを捨てた }。
- * 時間がかかる間もほかの読み書きが進むように、少しずつ読む。その間に変わった日記には印が付くので、あとで見る印と合わせれば取り違えない
+ * 少しずつ読む間に変わった日記には印が付くので、あとで見る印と合わせれば取り違えない
  */
 export async function checkEntries() {
   if (!PACKED) return { all: [], wrong: false };
-  const all = [];
-  for (let part, after; !part || part.length === 500; after = part.at(-1)?.id) {
-    part = await run("entries", "readonly", (tx) => tx.objectStore("entries").getAll(after && IDBKeyRange.lowerBound(after, true), 500));
-    all.push(...part);
-  }
+  const all = await getInParts("entries");
   const { pack, ids } = await run("sync", "readonly", (tx) => {
     const p = tx.objectStore("sync").get("pack"), m = tx.objectStore("sync").getAll(LATES);
     return () => ({ pack: p.result?.value, ids: lateIds(m.result) });
@@ -145,6 +141,15 @@ const foldLates = () => run(["entries", "sync"], "readwrite", (tx) => {
 });
 
 export const getAll = (store) => run(store, "readonly", (tx) => tx.objectStore(store).getAll());
+/** 全部を500件ずつ読む。時間がかかる間も、ほかの読み書きが進む。読む間に変わった分は、混ざることも抜けることもある */
+export async function getInParts(store) {
+  const all = [];
+  for (let part, after; !part || part.length === 500; after = part.at(-1)?.id) {
+    part = await run(store, "readonly", (tx) => tx.objectStore(store).getAll(after && IDBKeyRange.lowerBound(after, true), 500));
+    all.push(...part);
+  }
+  return all;
+}
 export const getKeys = (store) => run(store, "readonly", (tx) => tx.objectStore(store).getAllKeys());
 export const get = (store, id) => run(store, "readonly", (tx) => tx.objectStore(store).get(id));
 export const count = (store) => run(store, "readonly", (tx) => tx.objectStore(store).count());

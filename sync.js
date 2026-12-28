@@ -524,7 +524,7 @@ const finishDrive = (back) => say(async () => {
 
 /** 上限を超えていたら、長く見ていない写真から大きい版を外す。クラウドに同じ大きさであると確かめたものだけ */
 async function trim() {
-  const list = await db.getAll("photos");
+  const list = await db.getInParts("photos");
   let bytes = list.reduce((n, p) => n + sizeOf(p), 0);
   const limit = limitBytes();
   if (bytes <= limit) return;
@@ -545,7 +545,11 @@ async function trim() {
 }
 const ROOM = 0.9; // 1枚入れるたびに外すことにならないよう、少し余裕を作る
 
-const usedPhotos = async () => new Set((await db.getAll("entries")).sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos.map((p) => p.id)));
+/** 日記で使っている写真の id。新しい日記の写真から並べる */
+const photosIn = (entries) => new Set(entries.sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos.map((p) => p.id)));
+const usedPhotos = async () => photosIn(await db.getEntries());
+/** 写真を消す前に使う。iPhone では遅いが、控えではなく元の日記を見る（控えに漏れがあると、使っている写真まで消してしまうため） */
+const surelyUsed = async () => photosIn(await db.getAll("entries"));
 
 /** 3つずつ並べて進める。before は、1つ始める前に毎回することで、false を返すとそこでやめる */
 async function inThrees(jobs, work, before) {
@@ -597,7 +601,7 @@ async function syncPhotos() {
         let left = jobs.length, missing = 0;
         set({ photosLeft: left });
         if (left) { checkSize = true; drive.recheck(); } // 別の端末がドライブにつないだかもしれない
-        let bytes = left ? (await usage()).bytes : 0;
+        let bytes = jobs.some((id) => !have.has(id)) ? (await usage()).bytes : 0; // 受け取る写真があるときだけ量る
         let failed = null;
         await inThrees(jobs, async (id) => {
           if (state.phase !== "on" || keyId !== forKey) return false;
@@ -626,7 +630,11 @@ async function syncPhotos() {
         if (state.phase !== "on" || keyId !== forKey) return;
         set({ photosMissing: missing });
         // 日記から外して1日たち、この端末から掃除した写真は、クラウドからも消す
-        const gone = [...up].filter((id) => !used.has(id) && !have.has(id));
+        let gone = [...up].filter((id) => !used.has(id) && !have.has(id));
+        if (gone.length) {
+          const sure = await surelyUsed();
+          gone = gone.filter((id) => !sure.has(id));
+        }
         for (let i = 0; i < gone.length; i += 100) {
           const part = gone.slice(i, i + 100);
           const names = await Promise.all(part.map(cloudName));
@@ -652,7 +660,7 @@ async function syncPhotos() {
 async function bringBack() {
   const small = new Set((await db.getAll("photos")).filter((p) => !p.full).map((p) => p.id));
   const have = new Set(await db.getKeys("photos"));
-  await inThrees([...(await usedPhotos())].filter((id) => small.has(id) || !have.has(id)), async (id) => {
+  await inThrees([...(await surelyUsed())].filter((id) => small.has(id) || !have.has(id)), async (id) => {
     if (!have.has(id)) return void await fetchPhoto(id, true);
     const full = await download(await cloudName(id), ".f");
     if (full) await db.keepFull(id, full);

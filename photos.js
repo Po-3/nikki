@@ -123,7 +123,7 @@ export const limitBytes = () => limitMB() * MB;
 export const sizeOf = (p) => (p.full?.size ?? 0) + p.thumb.size;
 
 export async function usage() {
-  const list = await db.getAll("photos");
+  const list = await db.getInParts("photos");
   return { count: list.length, bytes: list.reduce((n, p) => n + sizeOf(p), 0), small: list.filter((p) => !p.full).length };
 }
 
