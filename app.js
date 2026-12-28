@@ -2244,14 +2244,15 @@ function copyLink() {
   b.append("手書き用につなげて見る");
   return b;
 }
-/** その日の文を、朝から順に1つにつなげる。書いたことばは変えず、改行だけ空きに替える（長いURLはサイトの名前にする）。
+const OWN_TIME = /^(?:AM|PM)?\s*[\d０-９]{1,2}(?:[:：][\d０-９]{2}|時[\d０-９]{1,2}分)\s*/i;
+/** その日の文を、朝から順に1件1行で並べる。時刻は左にそろえる。書いたことばは変えず、文の中の改行だけ空きに替える（長いURLはサイトの名前にする）。
     写真も、その時刻の所に小さく挟む。文に書いていないこと（買った駅弁など）を、書き忘れないように */
 function renderCopying() {
   const list = entries.filter((e) => e.date === copyDay).sort(inOrder);
   if (!list.length) return $("copying").close();
   $("copying-title").textContent = formatDate(copyDay);
   const run = list.flatMap((e) => e.photos.map((_, i) => [e, i])); // 大きく見たら、その日の写真を続けてめくれる
-  $("copying-text").replaceChildren(...list.flatMap((e) => {
+  $("copying-text").replaceChildren(...list.map((e) => {
     const text = brief(e.text).trim().replace(/\s*\n\s*/g, "\u3000");
     const time = timeOf(e);
     const photos = e.photos.map((p, i) => {
@@ -2259,11 +2260,12 @@ function renderCopying() {
       b.append(thumbImage(p));
       return b;
     });
-    // 文が同じ時刻で始まるときは、時刻を2つ並べない。時刻だけが行の終わりに残らないように、次の文字や写真とつないでおく
-    if (leadingTime(text) === time) return [text, ...photos, "\u3000"];
-    const head = el("span");
-    head.append(el("small", "", time), text ? "\u2060" : photos.shift() ?? "");
-    return [head, text, ...photos, "\u3000"];
+    // 文が同じ時刻で始まるときは、時刻を2つ並べず、書いてある時刻をそのまま左に出す
+    const own = leadingTime(text) === time ? OWN_TIME.exec(text)?.[0] ?? "" : "";
+    const row = el("div");
+    const rest = text.slice(own.length);
+    row.append(el("small", "", own.trim() || time), rest && `${rest} `, ...photos);
+    return row;
   }));
 }
 function openCopying(day) {

@@ -930,9 +930,10 @@ mark { padding: 1px 0; }
 .copy-link svg { width: 22px; height: 22px; color: var(--sub); }
 .copy-link:active { background: var(--soft); }
 #copying-title { outline: none; }
-#copying-text > span { white-space: nowrap; }
-#copying-text { padding: 10px 6px calc(32px + env(safe-area-inset-bottom)); outline: none; font-size: var(--words); line-height: 1.75; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-#copying-text small { margin-right: .35em; font-size: .76em; color: var(--sub); font-variant-numeric: tabular-nums; }
-#copying-text button { display: inline-block; vertical-align: middle; margin: 3px 0 3px 5px; border-radius: 9px; overflow: hidden; background: var(--hole); }
-#copying-text small + button { margin-left: 0; }
+/* 時刻を左にそろえ、2行目からは文の頭に合わせる */
+#copying-text > div { padding-left: 2.7em; text-indent: -2.7em; }
+#copying-text > div + div { margin-top: .1em; }
+#copying-text { padding: 10px 6px calc(32px + env(safe-area-inset-bottom)); outline: none; font-size: var(--words); line-height: 1.6; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#copying-text small { display: inline-block; min-width: calc(2.2em / .76); margin-right: calc(.5em / .76); font-size: .76em; text-align: right; text-indent: 0; color: var(--sub); font-variant-numeric: tabular-nums; }
+#copying-text button { display: inline-block; vertical-align: middle; text-indent: 0; margin: 3px 5px 3px 0; border-radius: 9px; overflow: hidden; background: var(--hole); }
 #copying-text img { display: block; width: 72px; height: 72px; object-fit: cover; }
