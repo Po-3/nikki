@@ -10,6 +10,17 @@
   "orientation": "portrait",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
+  "shortcuts": [
+    {
+      "name": "書く",
+      "description": "今日の日記を書く",
+      "url": "./#write",
+      "icons": [
+        { "src": "./icons/write-96.png", "sizes": "96x96", "type": "image/png" },
+        { "src": "./icons/write-192.png", "sizes": "192x192", "type": "image/png" }
+      ]
+    }
+  ],
   "share_target": {
     "action": "./share",
     "method": "POST",

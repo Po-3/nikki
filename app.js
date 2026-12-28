@@ -874,14 +874,16 @@ function tidyDraft() {
   if (draftEmpty() && !choosing && !$("sorter").open && !usingDraft()) stopWriting();
   else renderWhen(true);
 }
-$("draft-more").addEventListener("click", () => {
-  const t = $("draft"), { selectionStart, selectionEnd } = t;
+/** 書く欄に入る。from と to は、文の中のどこから続けるか */
+function enterDraft(from = $("draft").value.length, to = from) {
+  const t = $("draft");
   $("composer").classList.remove("folded"); // 隠れている欄には入れないので、先に広げる
   $("composer").classList.add("writing");
   t.focus();
-  t.setSelectionRange(selectionStart, selectionEnd); // 前に書いていた所から続ける
+  t.setSelectionRange(from, to);
   fitDraft();
-});
+}
+$("draft-more").addEventListener("click", () => enterDraft($("draft").selectionStart, $("draft").selectionEnd)); // 前に書いていた所から続ける
 window.addEventListener("focus", () => setTimeout(tidyDraft)); // ほかのアプリや、写真を選ぶ画面から戻ったとき
 function pickTime(time) {
   when = { ...(when ?? clockNow()), picked: time, over: false };
@@ -3869,6 +3871,43 @@ async function takeShared() {
   if (images.length) await sortOrAdd(draftPhotos, images);
 }
 
+/* ---------- ホーム画面の「書く」（Android） ---------- */
+
+// アプリのアイコンを長押しして出る「書く」は、manifest の shortcuts から「./#write」を開く。
+// 「?write」ではなく「#」にしてあるのは、開いたままのアプリを読み込み直さずに済むから。Android の Chrome は、
+// 読み込んでから一度も画面に触れていないページではキーボードを出さないので、読み込み直すたびに1回余計に押すことになる
+const WRITE = "#write";
+
+/** 今日の日記を出して、書く欄に入っておく。開いていた画面は閉じる（直しかけの日記は、今までどおり戻れる） */
+function openToWrite() {
+  if (ranging) stopRange();
+  goToDay(todayKey());
+  enterDraft();
+  if (!document.hasFocus()) window.addEventListener("focus", () => enterDraft(), { once: true }); // まだ前に出てきていないとき
+}
+
+/** 起動した直後はキーボードを出せないので、最初に日記の並びのどこを押しても、書く欄を押したことにする。送って読み始めたら、ふだんどおりに戻す */
+function firstTapWrites() {
+  if ((navigator.userActivation?.hasBeenActive ?? true) || !matchMedia("(pointer: coarse)").matches) return;
+  const stop = new AbortController(), on = { capture: true, signal: stop.signal };
+  const inList = (e) => $("timeline").contains(e.target);
+  document.addEventListener("touchmove", () => stop.abort(), { ...on, passive: true });
+  document.addEventListener("mousedown", (e) => { if (inList(e)) e.preventDefault(); }, on); // 欄から離れて、いったん1行の帯に戻るのを防ぐ
+  document.addEventListener("click", (e) => {
+    stop.abort();
+    if (!inList(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    enterDraft();
+  }, on);
+}
+
+window.addEventListener("hashchange", () => {
+  if (location.hash !== WRITE) return;
+  history.back(); // 「書く」を押した回数だけ、Android の「戻る」が余計に要ることのないように
+  openToWrite();
+});
+
 /* ---------- キーボードと画面の高さ（iPhone） ---------- */
 
 let fitted = 0;
@@ -4047,6 +4086,11 @@ fitViewport();
 fitDraft();
 applyLayout();
 render();
+if (location.hash === WRITE) { // 日記を読み込むのを待たずに、書く欄を開く
+  history.replaceState(null, "", "./");
+  openToWrite();
+  firstTapWrites();
+}
 load().then(async (ok) => {
   if (!ok) return;
   toLatest();

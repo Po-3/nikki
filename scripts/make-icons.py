@@ -1,4 +1,4 @@
-# アイコン（開いた本）を作る。 python3 scripts/make-icons.py
+# アイコン（開いた本）と、Android の「書く」のアイコン（鉛筆）を作る。 python3 scripts/make-icons.py
 # 座標は 100×100。絵は中央の直径80の円に収める（Android がどの形に切り抜いても欠けないように）
 import os
 from PIL import Image, ImageDraw
@@ -38,3 +38,16 @@ stroke(curve((32.5, 51.5), (36, 51.3), (39, 51.8), (42, 53)), 3.4)
 
 for size in (180, 192, 512):
     img.resize((size, size), Image.LANCZOS).save(os.path.join(OUT, f"icon-{size}.png"), optimize=True)
+
+# 「書く」（鉛筆と、書いている線）。ホーム画面では小さく置かれることがあるので、本の絵より太めにする
+img = Image.new("RGB", (S, S), PAPER)
+d = ImageDraw.Draw(img)
+for part in (
+    line((29, 71), (32, 57.5)), line((32, 57.5), (59.5, 30)), curve((59.5, 30), (62, 27.5), (66, 27.5), (68.5, 30)),
+    line((68.5, 30), (70, 31.5)), curve((70, 31.5), (72.5, 34), (72.5, 38), (70, 40.5)), line((70, 40.5), (42.5, 68)), line((42.5, 68), (29, 71)),
+    line((54, 35.5), (64.5, 46)), line((53, 72), (72, 72)),
+):
+    stroke(part, 5)
+
+for size in (96, 192):
+    img.resize((size, size), Image.LANCZOS).save(os.path.join(OUT, f"write-{size}.png"), optimize=True)
