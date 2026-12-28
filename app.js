@@ -419,7 +419,7 @@ function renderTimeline(addedId) {
     return row;
   }));
   block.classList.toggle("preview", monthView);
-  $("timeline").replaceChildren(...chips, block, ...(monthView ? [] : [...pastCard(false), dayPager()]));
+  $("timeline").replaceChildren(...chips, block, ...(monthView ? [] : [copyLink(), ...pastCard(false), dayPager()]));
   if (monthView) {
     const all = button("text", "", () => setMonthView(false));
     all.textContent = list.length > shown.length ? `この日の日記をすべて見る（ほか${list.length - shown.length}件）` : "この日の日記を開く";
@@ -472,6 +472,7 @@ function refresh() {
   if ($("covers").open) renderCovers();
   if ($("spot").open) renderSpot();
   if ($("sameday").open) renderSameDay();
+  if ($("copying").open) renderCopying();
   if ($("year").open) renderYearPage();
   if ($("search").open) renderSearch();
   renderBackupState();
@@ -2232,6 +2233,60 @@ for (const [id, n] of [["prev", -1], ["next", 1]]) $(`sameday-${id}`).addEventLi
   renderSameDay();
   $("sameday").scrollTop = 0;
 });
+
+/* ---------- 手書きの日記に書き写す ---------- */
+
+let copyDay = "", copyTop = 0; // 開いている日と、読んでいた位置。写真を見に戻っても、続きから書けるように
+/** 1日の終わりに出すボタン */
+function copyLink() {
+  const b = button("copy-link", "", () => openCopying(selected));
+  b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12.500 20H6.500a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M8 7.500h7M8 11.500h4M13.500 17.500l6-6 2 2-6 6-2.700.700z"/></svg>';
+  b.append("手書き用につなげて見る");
+  return b;
+}
+/** その日の文を、朝から順に1つにつなげる。書いたことばは変えず、改行だけ空きに替える（長いURLはサイトの名前にする）。
+    写真も、その時刻の所に小さく挟む。文に書いていないこと（買った駅弁など）を、書き忘れないように */
+function renderCopying() {
+  const list = entries.filter((e) => e.date === copyDay).sort(inOrder);
+  if (!list.length) return $("copying").close();
+  $("copying-title").textContent = formatDate(copyDay);
+  const run = list.flatMap((e) => e.photos.map((_, i) => [e, i])); // 大きく見たら、その日の写真を続けてめくれる
+  $("copying-text").replaceChildren(...list.flatMap((e) => {
+    const text = brief(e.text).trim().replace(/\s*\n\s*/g, "\u3000");
+    const time = timeOf(e);
+    const photos = e.photos.map((p, i) => {
+      const b = button("", `${time}の写真${i + 1}を大きく見る`, () => openViewer(e, i, run));
+      b.append(thumbImage(p));
+      return b;
+    });
+    // 文が同じ時刻で始まるときは、時刻を2つ並べない。時刻だけが行の終わりに残らないように、次の文字や写真とつないでおく
+    if (leadingTime(text) === time) return [text, ...photos, "\u3000"];
+    const head = el("span");
+    head.append(el("small", "", time), text ? "\u2060" : photos.shift() ?? "");
+    return [head, text, ...photos, "\u3000"];
+  }));
+}
+function openCopying(day) {
+  if (copyDay !== day) copyTop = 0;
+  copyDay = day;
+  renderCopying();
+  $("copying").showModal();
+  $("copying").scrollTop = copyTop;
+  stayAwake();
+}
+$("copying").addEventListener("scroll", () => { if ($("copying").open) copyTop = $("copying").scrollTop; }, { passive: true });
+
+/* 書き写している間は、画面が暗くならないようにする。ほかのアプリへ移ると外れるので、戻ったときに頼み直す */
+let awake = null;
+async function stayAwake() {
+  if (!$("copying").open || document.hidden || (awake && !awake.released)) return;
+  try {
+    awake = await navigator.wakeLock?.request("screen");
+    if (!$("copying").open) awake?.release(); // 頼んでいる間に閉じたとき
+  } catch { /* 電池が少ないときなどは断られる。暗くなるだけなので、そのまま使える */ }
+}
+$("copying").addEventListener("close", () => { awake?.release().catch(() => {}); awake = null; });
+document.addEventListener("visibilitychange", stayAwake);
 
 /* ---------- 1か月を一覧で ---------- */
 

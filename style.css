@@ -808,12 +808,13 @@ mark { padding: 1px 0; }
 /* Android に入っている明朝は、書体の一覧に名前で出てこないことがあるので、端末の中から名指しで探す（通信はしない） */
 @font-face { font-family: "nikki-mincho"; src: local("Noto Serif CJK JP"), local("Noto Serif CJK JP Regular"), local("NotoSerifCJKjp-Regular"), local("Noto Serif JP"), local("NotoSerifJP-Regular"); }
 :root { --mincho: "Hiragino Mincho ProN", "nikki-mincho", "Yu Mincho", serif; }
-:root[data-face=mincho] :is(.entry .words, .past-card p, .same p, .strip q, .strip small, .day-row .gist, .memory p, .result p, #viewer-text, #draft, #edit-text, .shot textarea, #trip-cover strong, .album strong) { font-family: var(--mincho); }
+:root[data-face=mincho] :is(.entry .words, .past-card p, .same p, .strip q, .strip small, .day-row .gist, .memory p, .result p, #viewer-text, #copying-text, #draft, #edit-text, .shot textarea, #trip-cover strong, .album strong) { font-family: var(--mincho); }
 :root[data-face=mincho] .same p small { font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
 :root[data-lead=wide] .lay-standard .entry .words { padding-block: 12px; }
 :root[data-lead=wide] .lay-standard .entry .time { padding-top: 17px; }
 :root[data-lead=wide] :is(.lay-standard, .lay-chat) .entry { margin-bottom: 22px; }
 :root[data-lead=wide] .same p { line-height: 2; }
+:root[data-lead=wide] #copying-text { line-height: 2.1; }
 #look-page h3 { padding-top: 12px; }
 #font-note { padding: 4px; font-size: 13px; line-height: 1.6; color: var(--sub); }
 
@@ -923,3 +924,15 @@ mark { padding: 1px 0; }
 #spot-pref select { min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--fill); color: var(--ink); font: inherit; font-size: 16px; }
 #spot-pref small { flex-basis: 100%; font-size: 13px; }
 #spot-pref small:empty { display: none; }
+
+/* ---------- 手書きの日記に書き写す ---------- */
+.copy-link { align-self: center; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 2px 0 14px; padding: 0 18px 0 14px; border-radius: 22px; background: var(--card); box-shadow: inset 0 0 0 1px var(--rail); color: var(--ink); font-size: 15px; }
+.copy-link svg { width: 22px; height: 22px; color: var(--sub); }
+.copy-link:active { background: var(--soft); }
+#copying-title { outline: none; }
+#copying-text > span { white-space: nowrap; }
+#copying-text { padding: 10px 6px calc(32px + env(safe-area-inset-bottom)); outline: none; font-size: var(--words); line-height: 1.75; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#copying-text small { margin-right: .35em; font-size: .76em; color: var(--sub); font-variant-numeric: tabular-nums; }
+#copying-text button { display: inline-block; vertical-align: middle; margin: 3px 0 3px 5px; border-radius: 9px; overflow: hidden; background: var(--hole); }
+#copying-text small + button { margin-left: 0; }
+#copying-text img { display: block; width: 72px; height: 72px; object-fit: cover; }
