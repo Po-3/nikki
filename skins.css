@@ -349,8 +349,8 @@
   &[data-theme=dark] #draft::placeholder { color: #bfb07a; }
   &[data-theme=dark] #composer:not(.writing) #add-photo, &[data-theme=dark] #composer #draft-star { color: #bfb07a; }
   &[data-theme=dark] .past-card:not(.big) { background: #dad2b4; }
-  #composer :is(.rescue, .suggest, #spot-auto) { --ink: #33280f; --sub: #6a5723; --gold-ink: #7a3f12; --soft: #f0e08f; --fill: #f1e7a9; color: var(--ink); }
-  &[data-theme=dark] #composer :is(.rescue, .suggest, #spot-auto) { --ink: #efe5bb; --sub: #bfb07a; --gold-ink: #f0cd7c; --soft: #4a4223; --fill: #454029; }
+  #composer :is(.rescue, .suggest, #spot-auto, #draft-typos) { --ink: #33280f; --sub: #6a5723; --gold-ink: #7a3f12; --soft: #f0e08f; --fill: #f1e7a9; color: var(--ink); }
+  &[data-theme=dark] #composer :is(.rescue, .suggest, #spot-auto, #draft-typos) { --ink: #efe5bb; --sub: #bfb07a; --gold-ink: #f0cd7c; --soft: #4a4223; --fill: #454029; }
   #composer .rescue { color: var(--gold-ink); }
   .days { padding-top: 0; }
   :is(#trip-days, #spot-days) .trip-day { height: 64px; margin: 0 -14px; padding: 18px 14px 0; width: calc(100% + 28px); border-radius: 0; background: var(--soft); box-shadow: inset 0 -1px 0 var(--rule), inset 0 1px 0 var(--rule); align-items: baseline; }

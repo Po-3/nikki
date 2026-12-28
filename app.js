@@ -5,6 +5,7 @@ import { state as syncState, unsent as findUnsent } from "./sync.js";
 import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
 import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./storageui.js";
 import { guard, keepKeyboard } from "./rescue.js";
+import * as typoCheck from "./typos.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
 import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitDays, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
@@ -27,6 +28,7 @@ let entries = [];          // すべての日記 { id, date, time, text, photos:
 let trips = [];            // まとめ { id, title, start, end, cover: 表紙に選んだ写真の id, updatedAt }。日記とは日付だけでつながる
 let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
 let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
+let skips = [];            // 打ち間違いの提案で「無視する」を押した言葉 { id, word: 見せる言葉, core: 見分けるための前後2文字までの所, updatedAt }
 let selected = todayKey(); // 表示している日
 let lastToday = selected; // 「今日」として見ていた日。日付が変わったことに気づくために使う
 let loaded = false;        // 保存してある日記を読み終えたか
@@ -810,7 +812,7 @@ let folded = false; // キーボードを閉じて、書きかけの文を1行�
 /** fold は、欄を離れきったと分かっているときだけ渡す。欄から欄へ移る途中でたたむと、移る先が隠れてしまう */
 function renderWhen(fold = false) {
   const text = $("draft").value.trim();
-  folded = (folded || fold) && !!when && !!text && !draftPhotos.list.length && !addingPhotos && !choosing && !$("sorter").open && !usingDraft();
+  folded = (folded || fold) && !typos.length && !!when && !!text && !draftPhotos.list.length && !addingPhotos && !choosing && !$("sorter").open && !usingDraft();
   $("draft-when").hidden = !when;
   $("composer").classList.toggle("writing", !!when && !folded);
   $("composer").classList.toggle("folded", folded);
@@ -1011,6 +1013,7 @@ $("draft").addEventListener("input", () => {
   turnPage();
   if (!when || (waiting && !when.picked)) when = clockNow();
   waiting = false;
+  renderTypos();
   renderWhen();
   fitDraft();
   keepDraft();
@@ -1031,13 +1034,80 @@ for (const type of ["touchend", "mousedown"]) $("composer").addEventListener(typ
 $("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keepDraft(); });
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
 
+/* 打ち間違いかもしれない所を、送る前に知らせる。「直す」「無視する」を選んだあと、文を確かめて、もう一度「↑」で送る */
+let typos = [];       // 出している候補 [{ from, to }]
+let lookedAt = null;  // もう調べた文。この文のまま「↑」を押したら送る（候補を残したまま送ってもよい）
+let askedAt = 0;      // 候補を出した時刻
+const ignored = () => [...skips.map((s) => s.core), ...entries.flatMap((e) => (e.fixes ?? []).filter((f) => f.kept).map(typoCheck.coreOf))];
+
+function renderTypos(note = "") {
+  typos = typos.filter((f) => $("draft").value.includes(f.from)); // 自分で書き直した所は消す
+  const box = $("draft-typos");
+  box.hidden = !typos.length && !note;
+  box.replaceChildren(...typos.map((f) => {
+    const row = el("div", "typo"), say = el("p");
+    say.append("「", el("del", "", f.from), "」は「", el("ins", "", f.to), "」ではありませんか？");
+    const skip = button("", `「${f.from}」を、今後も提案しない`, () => skipTypo(f));
+    skip.textContent = "無視する";
+    const fix = button("fix-it", `「${f.from}」を「${f.to}」に直す`, () => fixTypo(f));
+    fix.textContent = "直す";
+    keepKeyboard(skip, fix);
+    row.append(say, skip, fix);
+    return row;
+  }), ...(note && !typos.length ? [el("p", "note", note)] : []));
+}
+/** 候補を1つ片付けたあと。まだ送らず、文を見てもらう */
+function settleTypos(note) {
+  lookedAt = $("draft").value;
+  renderTypos(note);
+  renderWhen();
+  fitDraft();
+  keepDraft();
+}
+function fixTypo(f) {
+  const t = $("draft"), at = t.value.indexOf(f.from);
+  if (at < 0) return;
+  t.setRangeText(f.to, at, at + f.from.length, "end");
+  if (f.to.includes(f.from) || !t.value.includes(f.from)) typos = typos.filter((x) => x !== f); // 同じ間違いがもう1か所あれば、残しておく
+  draftGuard.start(t.value, { forget: false });
+  settleTypos("直しました。文を確かめて「↑」で送れます");
+}
+async function skipTypo(f) {
+  const word = f.from, core = typoCheck.coreOf(f), id = `skip:${core}`;
+  const skip = { id, word, core, updatedAt: stamp(skips.find((s) => s.id === id)) };
+  if (!(await attempt(() => db.put("skips", skip)))) return;
+  skips = merge(skips, [skip]);
+  typos = typos.filter((x) => !typoCheck.isSkipped($("draft").value, x, [core]));
+  settleTypos("そのままにしました。「↑」で送れます");
+  toast(`「${word}」は今後提案しません`, "元に戻す", async () => {
+    if (!(await attempt(() => db.remove("skips", skip.id)))) return;
+    skips = skips.filter((s) => s.id !== skip.id);
+  });
+}
+/** 送ってよければ true。候補が見つかったら出して false を返す */
+function lookOver(raw) {
+  if (typos.length && Date.now() - askedAt < 700) return false; // 続けて2回押したときに、読む前に送らない
+  if (raw === lookedAt || !raw.trim()) return true;
+  lookedAt = raw;
+  let found = [];
+  try { found = typoCheck.findTypos(raw, entries); } catch (err) { console.error(err); } // 調べられないときは、そのまま送る
+  const words = found.length ? ignored() : [];
+  typos = found.filter((f) => !typoCheck.isSkipped(raw, f, words));
+  if (!typos.length) return true;
+  askedAt = Date.now();
+  renderTypos();
+  renderWhen();
+  fitDraft();
+  return false;
+}
+
 let sending = false;
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const raw = $("draft").value;
   const text = raw.trim();
   const photos = draftPhotos.list;
-  if ((!text && !photos.length) || sending || addingPhotos) return;
+  if ((!text && !photos.length) || sending || addingPhotos || !lookOver(raw)) return;
   turnPage();
   if (document.activeElement === timeBox && timeBox.value !== timeBefore) takeTypedTime();
   sending = true;
@@ -1052,6 +1122,9 @@ $("composer").addEventListener("submit", async (e) => {
   entries.push(entry);
   dropTakenToast();
   if ($("draft").value === raw) { $("draft").value = ""; draftGuard.start(""); }
+  typos = [];
+  lookedAt = null;
+  renderTypos();
   draftPhotos.set(draftPhotos.list.filter((p) => !photos.includes(p)));
   if (draftEmpty()) {
     waiting = usingDraft(); // キーボードが出ている間は、書く形のまま
@@ -1891,7 +1964,7 @@ for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("c
 /* ---------- なおし（打ち間違いかもしれない所） ---------- */
 
 // 候補は日記が持つ fixes: [{ from, to, kept }]。kept は「無視する」を選んだ印（そこにはもう提案しない）
-const openFixes = (e) => (e.fixes ?? []).filter((f) => !f.kept && e.text.includes(f.from));
+const openFixes = (e) => (e.fixes ?? []).filter((f) => !f.kept && e.text.includes(f.from) && !typoCheck.isSkipped(e.text, f, skips.map((s) => s.core)));
 const sameFix = (a) => (b) => a.from === b.from && a.to === b.to;
 /** 前に出した候補と同じか、「無視する」を選んだ所に重なる候補（言い方だけ変えたものなど） */
 const alreadySeen = (e, f) => (e.fixes ?? []).some((x) => {
@@ -1953,6 +2026,30 @@ function renderFixes() {
   })));
 }
 
+/* 設定の「送る前の打ち間違い」 */
+function renderTypoPage() {
+  const on = typoCheck.isOn();
+  $("typo-brief").textContent = on ? "使っています" : "使っていません";
+  if (!$("typo-page").open) return;
+  $("typo-turn").textContent = on ? "使うのをやめる" : "使う";
+  $("typo-turn").classList.toggle("primary", !on);
+  $("skips-title").hidden = !skips.length;
+  $("skips").replaceChildren(...[...skips].sort((a, b) => b.updatedAt - a.updatedAt).map((s) => {
+    const row = el("div", "row");
+    const back = button("text", `「${s.word}」を、また提案する`, async () => {
+      if (!(await attempt(() => db.remove("skips", s.id)))) return;
+      skips = skips.filter((x) => x.id !== s.id);
+      renderTypoPage();
+    });
+    back.textContent = "また提案する";
+    row.append(el("span", "", s.word), back);
+    return row;
+  }));
+}
+$("open-typo").addEventListener("click", () => { $("typo-page").showModal(); renderTypoPage(); });
+$("typo-turn").addEventListener("click", () => { typoCheck.turn(!typoCheck.isOn()); renderTypoPage(); });
+$("open-settings").addEventListener("click", renderTypoPage);
+
 /* ---------- スポット ---------- */
 
 const newSpot = (name) => ({ id: newId(), name, aliases: [], excluded: [], updatedAt: Date.now() });
@@ -2000,6 +2097,7 @@ async function findRest() {
   if (links() !== before) draw();
   renderBackupState();
   await bitByBit(spotsIn); // 「さがす」「ふりかえり」をはじめて開くときのために
+  if (typoCheck.isOn()) await bitByBit(typoCheck.learn); // はじめて送るときに待たせないように
 }
 
 /** 書いたあとに、登録したことや何回目かを知らせる */
@@ -3310,7 +3408,7 @@ $("export").addEventListener("click", async () => {
   if (!entries.length && !trips.length) return toast("まだ日記がありません。");
   $("export").disabled = true;
   try {
-    const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots: savedSpots, look: { layout, newestFirst } }, null, 2);
+    const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots: savedSpots, skips, look: { layout, newestFirst } }, null, 2);
     const files = [{ name: "nikki.json", blob: new Blob([json]) }];
     let missing = 0, small = 0, offline = false;
     for (const entry of entries) {
@@ -3392,7 +3490,7 @@ $("import-file").addEventListener("change", (e) => {
 
 async function importBackup(file) {
   const fresh = !entries.length; // 日記がまだ無い端末なら、引き継ぎとして見た目も移す
-  let zip, newEntries, newTrips, newSpots, look, nFixes = 0;
+  let zip, newEntries, newTrips, newSpots, newSkips, look, nFixes = 0;
   try {
     zip = await readZip(file);
     const data = JSON.parse(new TextDecoder().decode(await zip.get("nikki.json")()));
@@ -3405,6 +3503,8 @@ async function importBackup(file) {
     newSpots = newerThan(savedSpots, data.spots)
       .filter((x) => { const s = findByName(x.name); return !s || s.auto || s.id === x.id; })
       .map(({ id, name, aliases, excluded, hidden, pref, updatedAt }) => ({ id, name, aliases, excluded, ...(hidden === true && { hidden }), ...(PREFS.includes(pref) && { pref }), updatedAt }));
+    newSkips = newerThan(skips, (Array.isArray(data.skips) ? data.skips : []).filter((x) => x && typeof x.word === "string" && x.word && typeof x.core === "string" && x.core && x.id === `skip:${x.core}` && Number.isFinite(x.updatedAt)))
+      .map(({ id, word, core, updatedAt }) => ({ id, word, core, updatedAt }));
     // 打ち間違いの候補 [{ id: 日記, from, to }]。前に出したもの、無視した所、もう直っているものは足さない
     for (const [id, list] of Map.groupBy(Array.isArray(data.fixes) ? data.fixes.filter(isFix) : [], (f) => f.id)) {
       const incoming = newEntries.find((x) => x.id === id);
@@ -3419,11 +3519,11 @@ async function importBackup(file) {
     console.error(err);
     return toast("このファイルは、にっきの控えとして読めませんでした。");
   }
-  if (!newEntries.length && !newTrips.length && !newSpots.length) return toast("新しく読み込むものはありませんでした。");
+  if (!newEntries.length && !newTrips.length && !newSpots.length && !newSkips.length) return toast("新しく読み込むものはありませんでした。");
   // 同期したあとの端末に無いものは、消したものかもしれない。控えから戻すときは「いま戻した」ことにして、消した知らせに負けないようにする
   if (hasSynced()) {
     const back = (current, list) => { const known = new Set(current.map((x) => x.id)); return list.map((x) => (known.has(x.id) ? x : revived(x))); };
-    [newEntries, newTrips, newSpots] = [back(entries, newEntries), back(trips, newTrips), back(savedSpots, newSpots)];
+    [newEntries, newTrips, newSpots, newSkips] = [back(entries, newEntries), back(trips, newTrips), back(savedSpots, newSpots), back(skips, newSkips)];
   }
   $("import").disabled = true;
   let missing = 0;
@@ -3442,12 +3542,13 @@ async function importBackup(file) {
         await db.put("photos", { id: p.id, thumb, ...(full && { full }) }); // 大きい版を入れられなかった控えもある
       }
     }
-    await db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots });
+    await db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots, skips: newSkips });
   });
   $("import").disabled = false;
   if (!ok) return;
   entries = merge(entries, newEntries);
   trips = merge(trips, newTrips);
+  skips = merge(skips, newSkips);
   setSpots(merge(savedSpots, newSpots));
   if (fresh && look && Object.hasOwn(LAYOUTS, look.layout)) {
     layout = look.layout;
@@ -3622,14 +3723,15 @@ async function renew() {
 
 async function load() {
   try {
-    let e, t, s, count;
+    let e, t, s, k, count;
     do { // 読んでいる間に書いたものが、古い一覧に置き換わって消えたように見えないように
       count = db.writeCount();
-      [e, t, s] = await Promise.all([db.getEntries(), db.getAll("trips"), db.getAll("spots")]);
+      [e, t, s, k] = await Promise.all([db.getEntries(), db.getAll("trips"), db.getAll("spots"), db.getAll("skips")]);
     } while (count !== db.writeCount());
     entries = e.map((x) => ({ photos: [], ...x }));
     trips = t;
     savedSpots = s;
+    skips = k;
     spotsFrom = null;
     const first = !loaded;
     loaded = true;

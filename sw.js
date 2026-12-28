@@ -26,6 +26,8 @@ const ASSETS = [
   "./syncui.js",
   "./storageui.js",
   "./rescue.js",
+  "./typos.js",
+  "./typomodel.js",
   "./crypto.js",
   "./config.js",
   "./vendor/supabase.js",

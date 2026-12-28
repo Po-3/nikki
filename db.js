@@ -1,12 +1,12 @@
 // 日記はこの端末の中（IndexedDB）に保存する。同期を使うときも、ここにあるものが元になる。
 const DB_NAME = "nikki";
-const STORES = { entries: "id", trips: "id", spots: "id", photos: "id", outbox: "key", sync: "id" };
-export const ITEM_STORES = ["entries", "trips", "spots"];
+const STORES = { entries: "id", trips: "id", spots: "id", skips: "id", photos: "id", outbox: "key", sync: "id" };
+export const ITEM_STORES = ["entries", "trips", "spots", "skips"];
 let opening;
 
 function open() {
   opening ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 6);
+    const req = indexedDB.open(DB_NAME, 7);
     req.onupgradeneeded = () => {
       for (const [name, keyPath] of Object.entries(STORES)) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath });
