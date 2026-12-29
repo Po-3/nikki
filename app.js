@@ -1092,7 +1092,7 @@ function drawNearby(say, ...rows) {
   words.setAttribute("role", "status");
   head.append(words, close);
   const box = $("draft-nearby");
-  box.replaceChildren(head, ...rows, el("small", "", "地図 © OpenStreetMap の協力者、Overture Maps。送るのは今の場所だけで、日記の文は送りません"));
+  box.replaceChildren(head, ...rows, el("small", "", "地図 © OpenStreetMap の協力者、All The Places、Overture Maps。送るのは今の場所だけで、日記の文は送りません"));
   keepKeyboard(...box.querySelectorAll("button"));
   box.hidden = false;
   box.scrollTop = 0;

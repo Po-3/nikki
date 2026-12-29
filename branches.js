@@ -1,6 +1,7 @@
 // 「ファミリーマート」のように支店名の無い店に、支店名まで入った名前を付ける。
-// OpenStreetMap には支店名の無い店が多いので、Overture Maps（無料・キー不要の公開データ）の、同じ場所にある記録から借りる。
-// 約2km四方の区画ごとに1つのファイルから読むので、相手に伝わるのは区画だけ。日記の文は送らない
+// 1. まず stores/ の表を見る。各チェーンの公式の店舗一覧を集めた All The Places（CC0）から作ったもの（scripts/make-stores.py）
+// 2. 表に無い店は、Overture Maps（無料・キー不要の公開データ）の、同じ場所にある記録から借りる。
+//    約2km四方の区画ごとに読むので、相手に伝わるのは区画だけ。日記の文は送らない
 const CATALOG = "https://stac.overturemaps.org/catalog.json"; // 毎月変わる、最新の版の名前
 const TILES = "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles";
 const Z = 14;
@@ -133,19 +134,58 @@ function tile(key) {
 }
 const tileOf = ({ lat, lon }) => [(lon + 180) / 360 * 2 ** Z, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** Z].map(Math.floor).join();
 
-/** 店の名前に合う、支店名つきの名前。候補が2つ以上に割れたら、間違えないように付けない */
+/* ---------- 公式の店舗一覧の表（stores/） ---------- */
+const CELL = 4;       // 1度をいくつに分けてあるか。make-stores.py と同じにする
+const OFFICIAL = 150; // 地図と公式の一覧の、位置のずれの上限（m）
+const sheets = new Map(); // 区画 → 店の一覧
+function sheet(key) {
+  if (!sheets.has(key)) {
+    const [y, x] = key.split("_").map(Number);
+    sheets.set(key, fetch(`./stores/${key}.txt`, { signal: AbortSignal.timeout(10000) }).then(async (res) => {
+      if (res.status === 404) return []; // 店の無い区画
+      if (!res.ok) throw new Error(`店名の表を読めません（${res.status}）`);
+      let brand, wiki, same;
+      return (await res.text()).split("\n").flatMap((line) => {
+        if (line[0] === ">") { [brand, wiki] = line.slice(1).split("\t"); same = plain(brand); return []; }
+        const [a, b, branch] = line.split("\t");
+        return branch ? [{ brand, wiki, same, branch, lat: y / CELL + a / 1e5, lon: x / CELL + b / 1e5 }] : [];
+      });
+    }));
+    sheets.get(key).catch(() => sheets.delete(key));
+  }
+  return sheets.get(key);
+}
+const sheetOf = ({ lat, lon }) => `${Math.floor(lat * CELL)}_${Math.floor(lon * CELL)}`;
+
+/** 同じチェーンの、いちばん近い店の名前。2番目の店と紛らわしいときは付けない */
+export function officialName(item, list) {
+  const names = item.brands.map(plain);
+  const near = list.filter((s) => names.includes(s.same) || (s.wiki && s.wiki === item.wiki)).map((s) => ({ s, far: away(s, item.at) })).filter((n) => n.far <= OFFICIAL).sort((a, b) => a.far - b.far);
+  const [one, two] = near;
+  return !one || (two && two.s.branch !== one.s.branch && two.far < one.far * 2 + 10) ? null : plain(one.s.branch).includes(one.s.same) ? one.s.branch : `${one.s.brand} ${one.s.branch}`;
+}
+
+/** 店の名前に合う、支店名つきの名前。候補が、書き方の違いではなく2つ以上に割れたら、間違えないように付けない */
 export function branchName(item, list) {
   const base = plain(item.name);
   const hits = list.filter((s) => s.key.startsWith(base) && s.key !== base && !OTHER.test(s.key.slice(base.length)) && away(s, item.at) <= SAME);
-  const names = new Set(hits.map((s) => s.key.replace(/[ヶが]/g, "ケ")));
-  return names.size === 1 ? hits[0].name : null;
+  const rest = (s) => s.key.slice(base.length).replace(/[ヶが]/g, "ケ");
+  const full = hits.reduce((a, b) => (a && rest(a).length >= rest(b).length ? a : b), null); // 「駅前店」と「〇〇駅前店」なら、長いほう
+  return full && hits.every((s) => rest(full).endsWith(rest(s))) ? full.name : null;
 }
 
 /** 並べる店のうち、支店名の無いもの（at が付いている）の name を書き換える。読めなければ、元の名前のまま。
     書き換えて同じ名前が2つになったら、遠いほうに twin を付ける */
 export async function addBranches(items) {
+  const corner = ({ at }) => (at.bounds ? { lat: at.bounds.minlat, lon: at.bounds.minlon } : at);
+  await Promise.all(items.filter((i) => i.at).map(async (item) => {
+    try {
+      const name = officialName(item, await sheet(sheetOf(corner(item))));
+      if (name) { item.name = name; delete item.at; }
+    } catch (err) { console.warn(err); }
+  }));
   let spent = 0;
-  const groups = Map.groupBy(items.filter((i) => i.at), (i) => tileOf(i.at.bounds ? { lat: i.at.bounds.minlat, lon: i.at.bounds.minlon } : i.at));
+  const groups = Map.groupBy(items.filter((i) => i.at), (i) => tileOf(corner(i)));
   for (const [key, group] of groups) { // 近い順に並んでいるので、近い区画から読む
     try {
       const t = await tile(key);

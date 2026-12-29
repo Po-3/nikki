@@ -41,12 +41,13 @@ function question({ lat, lon }, reach) {
   ].join(";")};);out tags bb 1500;`;
 }
 
-/** 日記に入れる名前。支店名があれば続け、駅には「駅」を付ける。name:ja は支店名を省いていることが多いので、name が日本語でないときだけ使う */
+/** 日記に入れる名前。支店名があれば続け、駅には「駅」を付ける。name:ja は、name が日本語でないときか、name:ja にだけ支店名があるときに使う */
 function nameOf(t) {
   const own = t.name.replace(/\s*[(（][\x20-\x7e]+[)）]$/, "");
-  let name = (/[ぁ-んァ-ヶ一-龠]/.test(own) ? own : t["name:ja"] ?? t.name).replace(/\s+/g, " ").trim();
+  const ja = t["name:ja"] ?? t.name;
+  let name = (/[ぁ-んァ-ヶ一-龠]/.test(own) && !(ja.endsWith("店") && !own.endsWith("店")) ? own : ja).replace(/\s+/g, " ").trim();
   const branch = (t["branch:ja"] ?? t.branch ?? "").trim();
-  if (branch && !normalize(name).includes(normalize(branch))) name += ` ${branch}`;
+  if (branch && !normalize(name).includes(normalize(branch))) name = normalize(branch).includes(normalize(name)) ? branch : `${name} ${branch}`; // 支店名の欄に、店の名前から書いてあることもある
   if (/^(?:station|halt)$/.test(t.railway) && !/駅$/.test(name)) name += "駅";
   return name;
 }
@@ -59,14 +60,15 @@ function kindOf(t) {
 const CHAIN = /^(?:cafe|restaurant|fast_food|pub|bar|ice_cream|pharmacy|karaoke_box|fuel|car_rental|cinema)$/;
 const lacksBranch = (t, name) => (t.shop || t.craft || CHAIN.test(t.amenity)) && !t.branch && !/(?:店|営業所|SS)$/.test(name);
 
-/** 地図のデータを、近い順の [{ name, kind, far }] にする。支店名の無い店には、あとで調べるための at（位置）も付ける。同じ名前は、近いほうだけ残す */
+/** 地図のデータを、近い順の [{ name, kind, far }] にする。同じ名前は、近いほうだけ残す。
+    支店名の無い店は、あとで branches.js が調べて、名前と、同じ名前の片付けをする。そのための at（位置）・brands・wiki を付けて、全部残す */
 export function arrange(elements, here) {
   const found = new Map();
   for (const e of elements) {
     const t = e.tags;
     if (!t?.name || (t.tourism === "information" && !t.amenity && !t.shop && !/^(?:office|visitor_centre)$/.test(t.information))) continue; // 案内板
-    const name = nameOf(t), key = normalize(name), far = away(here, e);
-    if (Number.isFinite(far) && (!found.has(key) || far < found.get(key).far)) found.set(key, { name, kind: kindOf(t), far, ...(lacksBranch(t, name) && { at: { lat: e.lat, lon: e.lon, bounds: e.bounds } }) });
+    const name = nameOf(t), lacks = lacksBranch(t, name), key = lacks ? e : normalize(name), far = away(here, e);
+    if (Number.isFinite(far) && (!found.has(key) || far < found.get(key).far)) found.set(key, { name, kind: kindOf(t), far, ...(lacks && { at: { lat: e.lat, lon: e.lon, bounds: e.bounds }, brands: [name, t.name, t.brand, t["brand:ja"], t["brand:en"], t["name:ja"], t["name:en"]].filter(Boolean), wiki: t["brand:wikidata"] }) });
   }
   return [...found.values()].sort((a, b) => a.far - b.far).slice(0, MOST);
 }
