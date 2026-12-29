@@ -1,11 +1,13 @@
 // いまいる場所のまわりにある店や施設の名前を探す。地図のデータは OpenStreetMap（無料・キー不要）。
 // 外へ送るのは、およそ10m単位に丸めた今の場所だけ。日記の文は送らない
 import { normalize } from "./search.js";
+import { away, addBranches } from "./branches.js";
 
 const SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]; // 混んでいるときは次へ
 export const REACH = [300, 1000, 3000]; // 探す広さ（m）
 const ENOUGH = 5;    // これより少なければ、自動で1段広げる
 const MOST = 80;     // 並べる数
+const PATIENCE = 3000; // 支店名を調べ終わるのを待つ時間。過ぎたら先に一覧を出す
 const KEEP = 300000; // 同じ所でもう一度押したとき、探し直さずに使い回す時間
 
 const KINDS = {
@@ -39,9 +41,10 @@ function question({ lat, lon }, reach) {
   ].join(";")};);out tags bb 1500;`;
 }
 
-/** 日記に入れる名前。支店名があれば続け、駅には「駅」を付ける */
+/** 日記に入れる名前。支店名があれば続け、駅には「駅」を付ける。name:ja は支店名を省いていることが多いので、name が日本語でないときだけ使う */
 function nameOf(t) {
-  let name = (t["name:ja"] ?? t.name).replace(/\s+/g, " ").trim();
+  const own = t.name.replace(/\s*[(（][\x20-\x7e]+[)）]$/, "");
+  let name = (/[ぁ-んァ-ヶ一-龠]/.test(own) ? own : t["name:ja"] ?? t.name).replace(/\s+/g, " ").trim();
   const branch = (t["branch:ja"] ?? t.branch ?? "").trim();
   if (branch && !normalize(name).includes(normalize(branch))) name += ` ${branch}`;
   if (/^(?:station|halt)$/.test(t.railway) && !/駅$/.test(name)) name += "駅";
@@ -52,21 +55,18 @@ function kindOf(t) {
   return REST[TAGS.find((k) => t[k] && REST[k])] ?? "";
 }
 
-/** 今の場所からの距離（m）。建物や公園は、いちばん近い端まで。中にいれば 0 */
-function away({ lat, lon }, e) {
-  const b = e.bounds ?? { minlat: e.lat, maxlat: e.lat, minlon: e.lon, maxlon: e.lon };
-  const gap = (x, low, high) => Math.max(low - x, 0, x - high);
-  return Math.hypot(gap(lat, b.minlat, b.maxlat) * 111000, gap(lon, b.minlon, b.maxlon) * 111000 * Math.cos(lat * Math.PI / 180));
-}
+// 支店名の付くことがある所
+const CHAIN = /^(?:cafe|restaurant|fast_food|pub|bar|ice_cream|pharmacy|karaoke_box|fuel|car_rental|cinema)$/;
+const lacksBranch = (t, name) => (t.shop || t.craft || CHAIN.test(t.amenity)) && !t.branch && !/(?:店|営業所|SS)$/.test(name);
 
-/** 地図のデータを、近い順の [{ name, kind, far }] にする。同じ名前は、近いほうだけ残す */
+/** 地図のデータを、近い順の [{ name, kind, far }] にする。支店名の無い店には、あとで調べるための at（位置）も付ける。同じ名前は、近いほうだけ残す */
 export function arrange(elements, here) {
   const found = new Map();
   for (const e of elements) {
     const t = e.tags;
     if (!t?.name || (t.tourism === "information" && !t.amenity && !t.shop && !/^(?:office|visitor_centre)$/.test(t.information))) continue; // 案内板
     const name = nameOf(t), key = normalize(name), far = away(here, e);
-    if (Number.isFinite(far) && (!found.has(key) || far < found.get(key).far)) found.set(key, { name, kind: kindOf(t), far });
+    if (Number.isFinite(far) && (!found.has(key) || far < found.get(key).far)) found.set(key, { name, kind: kindOf(t), far, ...(lacksBranch(t, name) && { at: { lat: e.lat, lon: e.lon, bounds: e.bounds } }) });
   }
   return [...found.values()].sort((a, b) => a.far - b.far).slice(0, MOST);
 }
@@ -99,7 +99,7 @@ async function ask(query, signal) {
 }
 
 const kept = new Map(); // 場所と広さ → { at, list }
-/** まわりの名前を探す。step は REACH の何番目から始めるか。少なければ自動で広げる。{ list, step } を返す */
+/** まわりの名前を探す。step は REACH の何番目から始めるか。少なければ自動で広げる。{ list, step, late } を返す。late は、支店名を調べ終わると済む */
 export async function findNearby(here, step, signal) {
   for (;; step++) {
     const key = `${here.lat},${here.lon},${step}`, old = kept.get(key);
@@ -109,7 +109,10 @@ export async function findNearby(here, step, signal) {
       list = arrange(await ask(question(here, REACH[step]), signal), here);
       kept.set(key, { at: Date.now(), list });
     }
-    if (list.length >= ENOUGH || step === REACH.length - 1) return { list, step };
+    if (list.length < ENOUGH && step < REACH.length - 1) continue;
+    const late = addBranches(list);
+    await Promise.race([late, new Promise((done) => setTimeout(done, PATIENCE))]);
+    return { list, step, late };
   }
 }
 
