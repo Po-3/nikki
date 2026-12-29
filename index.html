@@ -331,7 +331,7 @@
     <div id="trip-cover-photo"></div>
     <strong></strong>
     <p id="trip-range"></p>
-    <button id="trip-cover-pick" type="button" aria-label="表紙の写真を選ぶ" hidden><span><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg>表紙</span></button>
+    <button id="trip-cover-pick" type="button" aria-label="表紙の写真を選ぶ"><span><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg>表紙</span></button>
   </div>
   <input id="trip-query" class="query" type="search" placeholder="このまとめ全体から探す" aria-label="このまとめ全体から探すことば" autocomplete="off" enterkeyhint="search">
   <p id="trip-found" role="status"></p>
@@ -390,6 +390,7 @@
     <h2 id="covers-title">表紙にする写真</h2>
     <span class="icon"></span>
   </div>
+  <button id="cover-roll" class="text wide" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg><span>カメラロールから選ぶ</span></button>
   <div class="chips"><button id="cover-auto" type="button">おまかせ<small>最初の写真</small></button></div>
   <div id="cover-list"></div>
 </dialog>
@@ -508,6 +509,7 @@
 <div id="pick" role="status" popover="manual"><span></span><p>入れたい日記を押してください</p><button type="button">やめる</button></div>
 
 <input id="photo-file" type="file" accept="image/*" multiple hidden>
+<input id="cover-file" type="file" accept="image/*" hidden>
 
 <div id="toast" role="status" popover="manual"><span></span><button type="button" hidden></button></div>
 </body>

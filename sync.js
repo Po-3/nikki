@@ -6,7 +6,7 @@ import * as db from "./db.js";
 import * as box from "./crypto.js";
 import * as drive from "./drive.js";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
-import { imageType, sizeOf, usage, limitBytes, oldestSeen, forgetSeen } from "./photos.js";
+import { imageType, ownCover, sizeOf, usage, limitBytes, oldestSeen, forgetSeen } from "./photos.js";
 
 const AUTH_KEY = "nikki-auth"; // 同じアドレスで動く ikitai とは、ログインを分ける
 const ACCOUNT_KEY = "nikki-account";
@@ -545,11 +545,11 @@ async function trim() {
 }
 const ROOM = 0.9; // 1枚入れるたびに外すことにならないよう、少し余裕を作る
 
-/** 日記で使っている写真の id。新しい日記の写真から並べる */
-const photosIn = (entries) => new Set(entries.sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos.map((p) => p.id)));
-const usedPhotos = async () => photosIn(await db.getEntries());
+/** 使っている写真の id。カメラロールから選んだ表紙のあとに、新しい日記の写真から並べる */
+const photosIn = (entries, trips) => new Set([...trips.map(ownCover).filter(Boolean), ...entries.sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos)].map((p) => p.id));
+const usedPhotos = async () => photosIn(await db.getEntries(), await db.getAll("trips"));
 /** 写真を消す前に使う。iPhone では遅いが、控えではなく元の日記を見る（控えに漏れがあると、使っている写真まで消してしまうため） */
-const surelyUsed = async () => photosIn(await db.getAll("entries"));
+const surelyUsed = async () => photosIn(await db.getAll("entries"), await db.getAll("trips"));
 
 /** 3つずつ並べて進める。before は、1つ始める前に毎回することで、false を返すとそこでやめる */
 async function inThrees(jobs, work, before) {
@@ -629,7 +629,7 @@ async function syncPhotos() {
         if (failed) throw failed;
         if (state.phase !== "on" || keyId !== forKey) return;
         set({ photosMissing: missing });
-        // 日記から外して1日たち、この端末から掃除した写真は、クラウドからも消す
+        // 日記や表紙から外して1日たち、この端末から掃除した写真は、クラウドからも消す
         let gone = [...up].filter((id) => !used.has(id) && !have.has(id));
         if (gone.length) {
           const sure = await surelyUsed();

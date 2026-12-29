@@ -56,6 +56,10 @@ export async function addPhoto(file) {
   }
 }
 
+/** カメラロールから選んだ、まとめの表紙 { id, w, h }。日記の写真を表紙にしているとき・おまかせのときは undefined。
+    どの日記にも付いていない写真なので、写真を片づける所では、必ずこれも「使っている」と数える */
+export const ownCover = (trip) => (trip?.coverPhoto && trip.coverPhoto.id === trip.cover ? trip.coverPhoto : undefined);
+
 const urls = new Map();
 const thumbUrl = (id) => {
   if (!urls.has(id)) {
@@ -96,7 +100,7 @@ export function arrived(id) {
   }
 }
 
-/** どの日記からも使われていない写真を消す。「元に戻す」や書きかけの分を消さないよう、1日は残す */
+/** どの日記からも、どのまとめの表紙にも使われていない写真を消す。「元に戻す」や書きかけの分を消さないよう、1日は残す */
 export async function sweep(used) {
   for (const id of await db.getKeys("photos")) {
     if (!used.has(id) && Date.now() - parseInt(id, 10) > DAY) await db.remove("photos", id);

@@ -3,7 +3,7 @@ import { hasSynced, fetchFull } from "./sync.js";
 import { readMoney, GENRES } from "./money.js";
 import { startSyncUi, renderSync } from "./syncui.js";
 import { state as syncState, unsent as findUnsent } from "./sync.js";
-import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
+import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, ownCover, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
 import { startStorageUi, refreshStorage, openStorage, driveChanged } from "./storageui.js";
 import { guard, keepKeyboard } from "./rescue.js";
 import * as typoCheck from "./typos.js";
@@ -29,7 +29,7 @@ const DRAFT_LOST_KEY = "nikki-draft-lost";
 const EDIT_KEY = "nikki-edit";
 
 let entries = [];          // すべての日記 { id, date, time, text, photos: [{ id, w, h, inside, face: カレンダーに出す写真, taken: 撮った日時「2026-12-27 11:22」 }], star: お気に入り, fixes: [{ from, to, kept }], createdAt, updatedAt }
-let trips = [];            // まとめ { id, title, start, end, cover: 表紙に選んだ写真の id, updatedAt }。日記とは日付だけでつながる
+let trips = [];            // まとめ { id, title, start, end, cover: 表紙に選んだ写真の id, coverPhoto: それがカメラロールから選んだ写真なら { id, w, h }, updatedAt }。日記とは日付だけでつながる
 let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
 let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
 let skips = [];            // 打ち間違いの提案で「無視する」を押した言葉 { id, word: 見せる言葉, core: 見分けるための前後2文字までの所, updatedAt }
@@ -1628,10 +1628,10 @@ const whereTags = (e) => {
 /** 旅の中では、寝る前に書いた夜中の分（朝4時まで）を前の日の続きとして読む。日記の日付は変えない */
 const tripDayOf = (t, e) => timeOf(e) < "04:00" && e.date > t.start ? addDays(e.date, -1) : e.date;
 const entriesIn = (t) => entries.filter((e) => inTrip(t, e)).sort(inOrder);
-/** まとめの表紙。選んだ写真がまとめから無くなっていたら（消した・期間を変えた）、いちばん早い写真にする */
+/** まとめの表紙。日記から選んだ写真がまとめから無くなっていたら（消した・期間を変えた）、いちばん早い写真にする */
 function coverOf(trip, inside) {
   const photos = inside.flatMap((e) => e.photos);
-  return photos.find((p) => p.id === trip.cover) ?? photos[0];
+  return ownCover(trip) ?? photos.find((p) => p.id === trip.cover) ?? photos[0];
 }
 const photoCount = (list) => list.reduce((n, e) => n + e.photos.length, 0);
 const amount = (list) => `日記${list.length}件` + (photoCount(list) ? `・写真${photoCount(list)}枚` : "");
@@ -1902,7 +1902,6 @@ function renderTrip() {
   const [, range, length] = rangeText(trip).match(/^(.*?)(?:・(\d+日間))?$/s);
   $("trip-range").textContent = `${range}\n${[length, amount(inside)].filter(Boolean).join("・")}`; // 長さは下の行へ（1行目が長いと、途中で割れるため）
   const cover = coverOf(trip, inside);
-  $("trip-cover-pick").hidden = photoCount(inside) < 2; // 1枚だけなら、選ぶものがない
   if ($("trip-cover-photo").dataset.of !== (cover?.id ?? "")) {
     $("trip-cover-photo").dataset.of = cover?.id ?? "";
     $("trip-cover-photo").replaceChildren(...(cover ? [thumbImage(cover)] : []));
@@ -2025,9 +2024,18 @@ function renderCovers() {
   if (!trip) return $("covers").close();
   const inside = entriesIn(trip).filter((e) => e.photos.length);
   const now = coverOf(trip, inside);
-  const auto = now?.id !== trip.cover;
+  const auto = !now || now.id !== trip.cover;
   $("cover-auto").setAttribute("aria-pressed", auto);
-  $("cover-list").replaceChildren(...[...Map.groupBy(inside, (e) => tripDayOf(trip, e))].flatMap(([day, list]) => {
+  $("cover-auto").querySelector("small").textContent = inside.length ? "最初の写真" : "日記の写真はまだありません";
+  const own = [];
+  if (ownCover(trip)) {
+    const b = button("", "カメラロールから選んだ写真（いまの表紙）", () => $("covers").close());
+    b.setAttribute("aria-pressed", true);
+    b.append(thumbImage(now));
+    own.push(el("h3", "year", "カメラロールの写真"), el("div", "wall"));
+    own[1].append(b);
+  }
+  $("cover-list").replaceChildren(...own, ...[...Map.groupBy(inside, (e) => tripDayOf(trip, e))].flatMap(([day, list]) => {
     const head = el("h3", "year", `${dayNumber(trip.start, day)}日目`);
     head.append(el("small", "", `${formatDate(day)}・${photoCount(list)}枚`));
     const grid = el("div", "wall");
@@ -2041,6 +2049,9 @@ function renderCovers() {
   }));
 }
 $("trip-cover-pick").addEventListener("click", () => {
+  const trip = trips.find((t) => t.id === tripId);
+  if (!trip) return;
+  if (!ownCover(trip) && !photoCount(entriesIn(trip))) return pickFromRoll(); // 日記の写真がまだ無いので、並べるものがない
   renderCovers();
   $("covers").showModal();
   $("covers").scrollTop = 0;
@@ -2048,18 +2059,48 @@ $("trip-cover-pick").addEventListener("click", () => {
 });
 $("cover-auto").addEventListener("click", () => { $("covers").close(); setCover(tripId, null); });
 
-/** 表紙を決める。photo が null なら、おまかせ（いちばん早い写真）に戻す */
+/* カメラロールから選ぶ。日記には付けず、表紙だけに使う */
+let coverFor = null; // 写真を選びに行っている間、表紙を変えるまとめの id
+function pickFromRoll() {
+  coverFor = tripId;
+  $("cover-file").click();
+}
+$("cover-roll").addEventListener("click", pickFromRoll);
+$("cover-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0], id = coverFor;
+  e.target.value = "";
+  if (!file || !id) return;
+  const wait = (on) => {
+    addingPhotos += on ? 1 : -1;
+    fitDraft();
+    for (const b of [$("cover-roll"), $("trip-cover-pick")]) b.disabled = on;
+    $("cover-roll").querySelector("span").textContent = on ? "読み込んでいます…" : "カメラロールから選ぶ";
+  };
+  wait(true);
+  try {
+    const { id: photo, w, h } = await addPhoto(file);
+    $("covers").close();
+    await setCover(id, { id: photo, w, h });
+  } catch (err) {
+    if (err.name === "UnreadablePhoto") { console.warn(err); toast("この端末では読み込めない形式の写真でした。"); } else saveFailed(err);
+  } finally {
+    wait(false);
+  }
+});
+
+/** 表紙を決める。photo は、日記の写真なら id、カメラロールから選んだ写真なら { id, w, h }。null なら、おまかせ（いちばん早い写真）に戻す */
 async function setCover(id, photo, undoing) {
   const before = trips.find((t) => t.id === id);
-  if (!before || (before.cover ?? null) === photo) return;
-  const { cover, ...rest } = before;
-  const next = { ...rest, ...(photo && { cover: photo }), updatedAt: stamp(before) };
+  const to = photo?.id ?? photo;
+  if (!before || (before.cover ?? null) === to) return;
+  const { cover, coverPhoto, ...rest } = before;
+  const next = { ...rest, ...(to && { cover: to }), ...(photo?.id && { coverPhoto: photo }), updatedAt: stamp(before) };
   if (!(await attempt(() => db.put("trips", next)))) return;
   trips = merge(trips, [next]);
   refresh();
   if (undoing) return;
   if ($("trip").open) $("trip").scrollTop = 0; // 変わった表紙を見せる
-  toast(photo ? `「${next.title}」の表紙にしました` : "表紙をおまかせに戻しました", "元に戻す", () => setCover(id, cover ?? null, true));
+  toast(photo ? `「${next.title}」の表紙にしました` : "表紙をおまかせに戻しました", "元に戻す", () => setCover(id, ownCover(before) ?? cover ?? null, true));
 }
 
 /** trip は直すまとめ。新しく作るときは null。found に、はじめに入れておく期間と時刻を渡せる */
@@ -2302,7 +2343,7 @@ $("trip-form").addEventListener("submit", async (e) => {
   if (end < start || (end === start && startTime && endTime && endTime < startTime)) return toast("「おわり」が「はじまり」より前になっています。");
   const isNew = tripId === null;
   const before = trips.find((t) => t.id === tripId);
-  const trip = { id: tripId ?? newId(), title, start, end, ...(startTime && { startTime }), ...(endTime && { endTime }), ...(before?.cover && { cover: before.cover }), updatedAt: stamp(before) };
+  const trip = { id: tripId ?? newId(), title, start, end, ...(startTime && { startTime }), ...(endTime && { endTime }), ...(before?.cover && { cover: before.cover }), ...(ownCover(before) && { coverPhoto: before.coverPhoto }), updatedAt: stamp(before) };
   if (!(await attempt(() => db.put("trips", trip)))) return;
   trips = [...trips.filter((t) => t.id !== trip.id), trip];
   $("trip-editor").close();
@@ -3902,7 +3943,11 @@ function openSync() {
   renderSync();
 }
 
-const photoName = (entry, photo) => `${entry.date}_${entry.time.replace(":", "")}_${photo.id}`;
+/** 控えに入れる写真 [{ id, name: ZIP の中での名前 }]。日記に付けたものと、カメラロールから選んだ表紙 */
+const backupPhotos = (entries, trips) => [
+  ...entries.flatMap((e) => e.photos.map(({ id }) => ({ id, name: `${e.date}_${e.time.replace(":", "")}_${id}` }))),
+  ...trips.filter(ownCover).map((t) => ({ id: t.cover, name: `cover_${t.start}_${t.cover}` })),
+];
 const extension = (blob) => blob.type === "image/webp" ? ".webp" : ".jpg";
 
 $("export").addEventListener("click", async () => {
@@ -3912,21 +3957,18 @@ $("export").addEventListener("click", async () => {
     const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots: savedSpots, skips, look: { layout, newestFirst } }, null, 2);
     const files = [{ name: "nikki.json", blob: new Blob([json]) }];
     let missing = 0, small = 0, offline = false;
-    for (const entry of entries) {
-      for (const p of entry.photos) {
-        const photo = await db.get("photos", p.id);
-        if (!photo) { missing++; continue; }
-        const name = photoName(entry, p);
-        // 容量のために外してある大きい版は、クラウドから取り寄せて入れる
-        if (!photo.full && !offline) {
-          $("export").textContent = "写真を取り寄せています…";
-          const { blob, stop } = await fetchFull(p.id);
-          photo.full = blob;
-          offline = !!stop;
-        }
-        if (photo.full) files.push({ name: "photos/" + name + extension(photo.full), blob: photo.full }); else small++;
-        files.push({ name: "thumbs/" + name + extension(photo.thumb), blob: photo.thumb });
+    for (const { id, name } of backupPhotos(entries, trips)) {
+      const photo = await db.get("photos", id);
+      if (!photo) { missing++; continue; }
+      // 容量のために外してある大きい版は、クラウドから取り寄せて入れる
+      if (!photo.full && !offline) {
+        $("export").textContent = "写真を取り寄せています…";
+        const { blob, stop } = await fetchFull(id);
+        photo.full = blob;
+        offline = !!stop;
       }
+      if (photo.full) files.push({ name: "photos/" + name + extension(photo.full), blob: photo.full }); else small++;
+      files.push({ name: "thumbs/" + name + extension(photo.thumb), blob: photo.thumb });
     }
     const file = new File([await makeZip(files)], `nikki_${todayKey()}.zip`, { type: "application/zip" });
     if (!(await handOver(file))) return;
@@ -3999,7 +4041,7 @@ async function importBackup(file) {
     look = data.look;
     newEntries = newerThan(entries, data.entries)
       .map(({ id, date, time, timeSet, text, photos, star, tour, fixes, spent, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), ...((tour === "no" || isDateKey(tour)) && { tour }), ...(cleanSpent(spent).length && { spent: cleanSpent(spent) }), createdAt, updatedAt }, cleanFixes(fixes)));
-    newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), updatedAt }));
+    newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, coverPhoto, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), ...(isPhoto(coverPhoto) && coverPhoto.id === cover && { coverPhoto: { id: cover, w: coverPhoto.w, h: coverPhoto.h } }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)
       .filter((x) => { const s = findByName(x.name); return !s || s.auto || s.id === x.id; })
@@ -4030,18 +4072,15 @@ async function importBackup(file) {
   let missing = 0;
   const ok = await attempt(async () => {
     const have = new Set(await db.getKeys("photos"));
-    for (const entry of newEntries) {
-      for (const p of entry.photos) {
-        if (have.has(p.id)) continue;
-        const read = async (folder) => {
-          const name = folder + photoName(entry, p);
-          const bytes = await (zip.get(name + ".webp") ?? zip.get(name + ".jpg"))?.();
-          return bytes && new Blob([bytes], { type: imageType(bytes) });
-        };
-        const [full, thumb] = [await read("photos/"), await read("thumbs/")];
-        if (!thumb) { missing++; continue; }
-        await db.put("photos", { id: p.id, thumb, ...(full && { full }) }); // 大きい版を入れられなかった控えもある
-      }
+    for (const { id, name } of backupPhotos(newEntries, newTrips)) {
+      if (have.has(id)) continue;
+      const read = async (folder) => {
+        const bytes = await (zip.get(folder + name + ".webp") ?? zip.get(folder + name + ".jpg"))?.();
+        return bytes && new Blob([bytes], { type: imageType(bytes) });
+      };
+      const [full, thumb] = [await read("photos/"), await read("thumbs/")];
+      if (!thumb) { missing++; continue; }
+      await db.put("photos", { id, thumb, ...(full && { full }) }); // 大きい版を入れられなかった控えもある
     }
     await db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots, skips: newSkips });
   });
@@ -4321,7 +4360,7 @@ load().then(async (ok) => {
   // 写真の掃除は、控えではなく元の日記を見てから（控えに漏れがあると、使っている写真まで消してしまうため）
   const { all, wrong } = await db.checkEntries();
   if (wrong) await load();
-  await sweep(new Set([...[...all, ...entries].flatMap((e) => e.photos ?? []), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
+  await sweep(new Set([...[...all, ...entries].flatMap((e) => e.photos ?? []), ...trips.map(ownCover).filter(Boolean), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
   await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); },
     driveLinked() { openStorage(); toast("つながりました。写真を写し始めます"); }, driveFailed(why) { openStorage(); toast(why); } });
