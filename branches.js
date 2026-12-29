@@ -3,6 +3,7 @@
 // 2. 表に無い店は、Overture Maps（無料・キー不要の公開データ）の、同じ場所にある記録から借りる。
 //    個人の店も多いので、候補にも足す。約2km四方の区画ごとに読むので、相手に伝わるのは区画だけ。日記の文は送らない
 import { placeKind } from "./placekinds.js";
+import { closeUp } from "./search.js";
 
 const CATALOG = "https://stac.overturemaps.org/catalog.json"; // 毎月変わる、最新の版の名前
 const TILES = "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles";
@@ -276,7 +277,7 @@ export function combine(osm, chains, places, most) {
     if (same.spot.kind && p.key.length > same.key.length && p.key.includes(same.key)) Object.assign(same, { name: p.name, key: p.key, kind: p.kind }); // Overture Maps どうしなら、くわしい名前のほうを残す
     same.kind ||= p.kind;
   }
-  return list.sort((a, b) => a.far - b.far).slice(0, most);
+  return list.sort((a, b) => a.far - b.far).slice(0, most).map((i) => ({ ...i, name: closeUp(i.name) }));
 }
 const JA = /[ぁ-んァ-ヶ一-龠]/;
 

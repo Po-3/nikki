@@ -3,7 +3,7 @@
 // { id, name, aliases: [ほかの呼び方], excluded: [訪問に数えない日記の id], again: [同じ日でも、別の1回として数える日記の id]（なければ無し）, updatedAt }
 // 登録していなくても、場所の名前らしいものは自動で見つけて並べる（auto が付く。保存はしない）。
 // 「場所ではない」としたものは { ..., hidden: true } で保存し、もう出さない
-import { normalize, flatten } from "./search.js";
+import { normalize, flatten, closeUp } from "./search.js";
 import { findPlaces, arrivedAt } from "./places.js";
 import { urlsIn, ownWords } from "./links.js";
 
@@ -57,6 +57,7 @@ const namesOf = (s) => [s.name, ...s.aliases];
 export function setIndex(spots) {
   byName = new Map();
   for (const s of spots) for (const n of namesOf(s)) if (!byName.has(normalize(n))) byName.set(normalize(n), s);
+  for (const [n, s] of [...byName]) if (!byName.has(closeUp(n))) byName.set(closeUp(n), s); // 「みどり屋 川越店」で登録してあれば、「みどり屋川越店」と書いた日記にも当てる
   const names = [...byName.keys()].sort((a, b) => b.length - a.length);
   autoByName = new Map();
   arrived = null;

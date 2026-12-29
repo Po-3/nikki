@@ -2,6 +2,9 @@
 export const normalize = (s) => s.normalize("NFKC").toLowerCase()
   .replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 
+/** 「みどり屋 川越店」を「みどり屋川越店」にする。「BIG ECHO」のような、英字どうしの間の空白は残す */
+export const closeUp = (name) => name.replace(/(?<=[^\x00-\x7f])\s+|\s+(?=[^\x00-\x7f])/g, "");
+
 /** 空白で区切った語をすべて含むか */
 export const toWords = (query) => normalize(query).split(/\s+/).filter(Boolean);
 export const matches = (text, words) => { const t = normalize(text); return words.every((w) => t.includes(w)); };
