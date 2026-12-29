@@ -131,6 +131,7 @@ export function findTypos(text, entries, spots = [], learned = []) {
     const [left, right] = kind === "dropped" || whole.b ? [0, 0] : around(u, at, at + put.length);
     const a = whole.a ?? at - left, b = whole.b ?? at + cut + right;
     const x = { from: from[a], to: to[b - 1] };
+    if (/\s/.test(put) || isOnlySpace({ from: t.slice(at, at + cut), to: put })) continue;
     if (taken.some((y) => x.from < y.to && y.from < x.to)) continue;
     if (found.some((f) => f.from === text.slice(x.from, x.to))) continue; // 同じ間違いは、1つずつ直す
     taken.push(x);
@@ -141,6 +142,9 @@ export function findTypos(text, entries, spots = [], learned = []) {
   }
   return found.sort((x, y) => x.at - y.at).map(({ from, to }) => ({ from, to }));
 }
+
+/** 空白の有無や、半角と全角の空白の違いだけか。書き方の好みなので、打ち間違いとは言わない */
+export const isOnlySpace = ({ from, to }) => from.replace(/\s/g, "") === to.replace(/\s/g, "");
 
 /** 直す前と後で違う所。前後の同じ文字を除いた [始まり, 終わり]（from の中での位置） */
 function changedPart(from, to) {

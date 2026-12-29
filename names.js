@@ -2,7 +2,7 @@
 // names.txt は Wikidata（CC0）にある日本の駅・市区町村・施設・観光地の名前。2026-12-28 に作った。1行に1つ。
 // yomi.txt（同じ読みの漢字の組）と kana.txt（カタカナ語）は、IPADIC から作った（vendor/ipadic-NOTICE.txt）。
 // 「高輪ゲートシティ駅」のように、一覧に無い名前で、よく似た名前が1つだけあるときに候補にする
-import { isNearKana } from "./typomodel.js";
+import { isNearKana, even } from "./typomodel.js";
 
 const HAN = /[\p{sc=Han}々〆]/u;
 const SAME = { 龍: "竜", 澤: "沢", 濱: "浜", 邊: "辺", 邉: "辺", 齋: "斎", 齊: "斎", 斉: "斎", 櫻: "桜", 國: "国", 廣: "広", 髙: "高", 﨑: "崎", 舘: "館", 嶽: "岳", 瀧: "滝", 藏: "蔵", 寳: "宝", 寶: "宝", 縣: "県" };
@@ -42,8 +42,8 @@ export function makeNames(list, { yomi = [], kana = [] } = {}) {
 export function addNames(names, list, { mine = false, word = false } = {}) {
   const { known, heads, tails, long } = names;
   const push = (map, key, x) => { const a = map.get(key); a ? a.push(x) : map.set(key, [x]); };
-  for (const name of list) {
-    const f = fold(name);
+  for (const listed of list) {
+    const name = even(listed), f = fold(name); // 比べる文と同じ形に、全角・半角と空白をそろえる
     if (known.has(f)) continue;
     names.longest = Math.max(names.longest, f.length);
     const core = (!word && f.replace(ENDS, "").length) || f.length;
@@ -88,6 +88,7 @@ export function findNames({ known, heads, tails, long, longest, same }, t, writt
   const right = (a, b, at, end, x) => sure.some(([p, q]) => (p <= a && q >= b) || (p <= at && q >= Math.max(end, at + 1) && q - p >= Math.min(3, b - a - 1) && !(q - p < (b - a) * 0.7 && wrote(x))));
   const add = (a, b, x, [cut, put, at], score, sound = false) => {
     if (a < 0 || b > f.length) return;
+    if (!(cut + put).trim()) return void sure.push([a, b]); // 空白の有無だけの違いは、正しい名前とみなす
     if (sound ? sure.some(([p, q]) => p <= a + at && q > a + at && q - p >= (b - a) * 0.7) : right(a, b, a + at, a + at + cut.length, x)) return;
     if (/^[のがにでとはをもへ]$/.test(t.slice(a + at, a + at + cut.length)) && !isLink(cut, put)) return; // 「東京の駅」のような、ふつうの文
     if (!sound && APART.test(cut) && APART.test(put) && !isLink(cut, put) && !(x.f.endsWith("駅") && wrote(x))) return; // 書いたことのある駅なら「箱根湯元駅」も候補にする

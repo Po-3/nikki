@@ -2331,7 +2331,7 @@ for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("c
 
 // 候補は日記が持つ fixes: [{ from, to, kept, done }]。done は直した印。まだ並んでいる候補と合わせて、送る前に同じ間違いを見つける手がかりにもする。
 // kept は前の版で「無視する」を選んだ印。いまは送る前と同じ skips に残す
-const openFixes = (e) => (e.fixes ?? []).filter((f) => !f.kept && !f.done && e.text.includes(f.from) && !typoCheck.isSkipped(e.text, f, ignored()));
+const openFixes = (e) => (e.fixes ?? []).filter((f) => !f.kept && !f.done && e.text.includes(f.from) && !typoCheck.isOnlySpace(f) && !typoCheck.isSkipped(e.text, f, ignored()));
 const sameFix = (a) => (b) => a.from === b.from && a.to === b.to;
 /** 前に出した候補と同じか、「無視する」を選んだ所に重なる候補（言い方だけ変えたものなど） */
 const alreadySeen = (e, f) => (e.fixes ?? []).some((x) => {
