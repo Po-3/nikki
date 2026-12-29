@@ -566,7 +566,7 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #composer .quick { order: 3; }
 .quick { flex: none; display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 50px; height: 48px; padding: 0 2px; border-radius: 12px; font-size: 11px; line-height: 1.2; color: var(--sub); }
 .quick svg { width: 25px; height: 25px; color: var(--ink); }
-#composer:not(.writing) :is(#send, #draft-hide, #draft-star) { display: none; }
+#composer:not(.writing) :is(#send, #draft-hide, #draft-star, #add-place) { display: none; }
 #composer.writing .quick { display: none; }
 #composer.writing { padding: 10px 10px calc(8px + env(safe-area-inset-bottom)); row-gap: 8px; }
 .kb #composer.writing { padding-bottom: 8px; }
@@ -578,12 +578,15 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #draft-more small { margin-right: 8px; font-size: 14px; color: var(--soft-ink, var(--gold-ink)); font-variant-numeric: tabular-nums; }
 #composer.away #draft-more { padding-right: 18px; }
 #draft-more i { margin-right: 6px; font-size: 15px; font-style: normal; color: var(--ring); }
-.writing #draft { flex: 0 0 100%; border-radius: 16px; padding: 11px 48px 11px 16px; }
+.writing #draft { flex: 0 0 100%; border-radius: 16px; padding: 11px 88px 11px 16px; }
 /* お気に入りの星は、道具の列には入りきらないので、書く欄の右上に重ねる */
 #composer #draft-star { order: 1; align-self: flex-start; margin: 2px 3px 0 -52px; z-index: 1; }
 #composer.writing > .spacer { display: block; order: 3; }
 .writing #draft-when { order: 2; flex: none; gap: 6px; padding: 0; }
 #composer.writing #add-photo { order: 4; margin: 0; } /* 「いま」が出たり消えたりしても動かないように、右へ寄せる */
+/* 近くの場所も、道具の列には入りきらない（時刻のボタンが長くなると2段になる）ので、星の左に重ねる */
+#composer #add-place { order: 1; align-self: flex-start; margin: 2px 0 0 -92px; z-index: 1; }
+#composer #add-place + #draft-star { margin-left: -8px; }
 .writing #draft-hide { order: 6; }
 .writing #send { order: 7; width: 56px; margin-left: auto; border-radius: 22px; }
 #composer .suggest, #composer .tray, #composer .rescue { order: 0; }
@@ -1092,3 +1095,15 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 #pick-middle { width: 100%; margin: 12px 0 0; }
 .kb #trip-form > p { display: none; }
 #trip-picks:focus { outline: 0; }
+
+/* ---------- 近くの場所の名前を入れる ---------- */
+#draft-nearby { order: 0; flex: 0 0 100%; min-width: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: 14px; background: var(--soft); color: var(--ink); }
+.near-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding-left: 14px; background: inherit; }
+.near-head p { flex: 1; min-width: 0; margin: 0; padding: 6px 0; font-size: 13px; line-height: 1.4; color: var(--gold-ink); }
+#composer .near-head .icon { margin: 0; }
+#draft-nearby > button { width: 100%; min-height: 46px; padding: 6px 14px; font-size: 15px; text-align: left; color: var(--ink); border-top: 1px solid var(--line); }
+#draft-nearby .near { display: flex; align-items: center; gap: 10px; }
+.near span { flex: 1; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.near small { flex: none; max-width: 45%; font-size: 12px; text-align: right; color: var(--gold-ink); }
+#draft-nearby .near-more { font-weight: 600; text-align: center; }
+#draft-nearby > small { display: block; padding: 8px 14px 10px; font-size: 11px; line-height: 1.4; color: var(--gold-ink); }

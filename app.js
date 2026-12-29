@@ -9,6 +9,7 @@ import * as typoCheck from "./typos.js";
 import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
 import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitsTo, cameBack, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
+import { locate, findNearby, farText, REACH } from "./nearby.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
 import { photoZoom, pullToClose, pinchSteps, sideTurn } from "./zoom.js";
@@ -608,6 +609,7 @@ function framed(text, photos, before) {
 let photoTarget = null;
 let addingPhotos = 0;
 let choosing = false; // 写真を選びに行ってから、選んだ写真を付け終えるか、選ばずに閉じるまで
+let nearby = null; // 近くの場所の一覧を出している間 { stop: 探すのをやめる }
 
 function pickPhotos(tray) {
   photoTarget = tray;
@@ -778,7 +780,7 @@ function setDraftStar(on) {
   $("draft-star").setAttribute("aria-pressed", on);
 }
 /** 写真を選んでいる間は、欄が閉じても星を残す */
-const dropDraftStar = () => { if (draftStar && draftEmpty() && !choosing && !$("sorter").open) setDraftStar(false); };
+const dropDraftStar = () => { if (draftStar && draftEmpty() && !choosing && !nearby && !$("sorter").open) setDraftStar(false); };
 const clockNow = () => ({ day: todayKey(), time: nowTime(), at: Date.now(), on: selected }); // on は、開いていた日
 
 /** 今日を開いたまま日付が変わっていたら、今日へ進めて true を返す（ほかの日を見ていたときはそのまま） */
@@ -834,7 +836,7 @@ let folded = false; // キーボードを閉じて、書きかけの文を1行�
 /** fold は、欄を離れきったと分かっているときだけ渡す。欄から欄へ移る途中でたたむと、移る先が隠れてしまう */
 function renderWhen(fold = false) {
   const text = $("draft").value.trim();
-  folded = (folded || fold) && !typos.length && !!when && !!text && !draftPhotos.list.length && !addingPhotos && !choosing && !$("sorter").open && !usingDraft();
+  folded = (folded || fold) && !typos.length && !!when && !!text && !draftPhotos.list.length && !addingPhotos && !choosing && !nearby && !$("sorter").open && !usingDraft();
   $("draft-when").hidden = !when;
   $("composer").classList.toggle("writing", !!when && !folded);
   $("composer").classList.toggle("folded", folded);
@@ -880,7 +882,7 @@ function stopWriting() {
 /** 欄を離れていたら、「さがす」「ふりかえり」の並ぶ1行の帯へ戻す。何も書いていなければ片付け、書きかけの文はたたむ。写真を選んでいる間は残す */
 function tidyDraft() {
   if (!when) return dropDraftStar();
-  if (draftEmpty() && !choosing && !$("sorter").open && !usingDraft()) stopWriting();
+  if (draftEmpty() && !choosing && !nearby && !$("sorter").open && !usingDraft()) stopWriting();
   else renderWhen(true);
 }
 /** 書く欄に入る。from と to は、文の中のどこから続けるか */
@@ -907,7 +909,7 @@ $("composer").addEventListener("focusout", (e) => {
   if ($("composer").contains(e.relatedTarget)) return;
   // ATOK などの「×」や、iPad の閉じるキーは、画面ごと入力をやめる（hasFocus が false になる）。ほかのアプリへ移ったときと見分けが付かないので、
   // 少し待ってから、欄に残っているかどうかだけで決める。時刻の欄やボタンを押して離れたときも、それが済むまで待てる
-  if (draftEmpty() && document.hasFocus()) stopWriting();
+  if (draftEmpty() && !nearby && document.hasFocus()) stopWriting();
   else setTimeout(tidyDraft, 80);
 });
 
@@ -976,9 +978,11 @@ function fitDraft() {
   const list = getComputedStyle($("timeline")); // 一覧は、余白の分までは縮まない
   const head = document.querySelector("header").offsetHeight + $("update").offsetHeight + parseFloat(list.paddingTop) + parseFloat(list.paddingBottom);
   // 打ち間違いの候補は、書く欄の1行と「↑」が残る高さまで。それより多いときは、この欄の中で送って見る
-  const box = $("draft-typos");
+  const box = $("draft-typos"), near = $("draft-nearby");
+  near.style.maxHeight = "0px"; // 近くの場所の一覧は、ほかのものが決まってから、残った所に出す
   box.style.maxHeight = "none";
   box.style.maxHeight = `${Math.max(72, $("app").clientHeight - head - 48 - ($("composer").offsetHeight - t.offsetHeight - box.offsetHeight))}px`;
+  near.style.maxHeight = `${Math.max(150, Math.min(380, $("app").clientHeight - head - Math.min(need, 96) - ($("composer").offsetHeight - t.offsetHeight)))}px`;
   const others = $("composer").offsetHeight - t.offsetHeight; // 時刻・写真・候補などの高さ
   const room = Math.max(48, $("app").clientHeight - head - others);
   t.style.height = `${Math.min(need, room)}px`;
@@ -1055,13 +1059,87 @@ $("draft").addEventListener("keydown", (e) => {
 
 const draftGuard = guard($("draft"), $("draft-rescue"), DRAFT_LOST_KEY);
 
-keepKeyboard($("send"), $("add-photo"), $("draft-star"));
+keepKeyboard($("send"), $("add-photo"), $("add-place"), $("draft-star"));
 // 書く欄のまわりのすき間や、まだ押せない「↑」を押しても、キーボードを閉じない
 for (const type of ["touchend", "mousedown"]) $("composer").addEventListener(type, (e) => {
   if (usingDraft() && e.cancelable && !e.target.closest("button, input, textarea, label")) e.preventDefault();
 }, { passive: false });
 $("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keepDraft(); });
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
+
+/* 近くの場所の名前を、書いている所に入れる。一覧は書く欄の上に出し、キーボードは閉じない */
+const NEARBY_TROUBLE = {
+  none: "この端末では、いまいる場所が分かりません。",
+  denied: "位置情報が許可されていません。端末かブラウザの設定で、「にっき」の位置情報を許可してください。",
+  lost: "いまいる場所が分かりませんでした。空の見える所で、もう一度お試しください。",
+  offline: "圏外なので探せません。つながったら、もう一度お試しください。",
+  busy: "地図のサービスが混んでいるようです。少し待って、もう一度お試しください。",
+};
+function closeNearby() {
+  if (!nearby) return;
+  nearby.stop.abort();
+  nearby = null;
+  $("draft-nearby").hidden = true;
+  $("draft-nearby").replaceChildren();
+  $("add-place").setAttribute("aria-expanded", "false");
+  fitDraft();
+  setTimeout(tidyDraft); // キーボードを閉じてから一覧を消したとき
+}
+function drawNearby(say, ...rows) {
+  const head = el("div", "near-head"), close = button("icon", "近くの場所を閉じる", closeNearby);
+  close.innerHTML = CROSS;
+  const words = el("p", "", say);
+  words.setAttribute("role", "status");
+  head.append(words, close);
+  const box = $("draft-nearby");
+  box.replaceChildren(head, ...rows, el("small", "", "地図 © OpenStreetMap の協力者。送るのは今の場所だけで、日記の文は送りません"));
+  keepKeyboard(...box.querySelectorAll("button"));
+  box.hidden = false;
+  box.scrollTop = 0;
+  fitDraft();
+}
+function takeNearby(name) {
+  const t = $("draft");
+  t.setRangeText(name, t.selectionStart, t.selectionEnd, "end");
+  const at = t.selectionEnd;
+  t.dispatchEvent(new Event("input", { bubbles: true }));
+  closeNearby();
+  enterDraft(at);
+}
+function wideButton(text, onClick) {
+  const b = button("near-more", "", onClick);
+  b.textContent = text;
+  return b;
+}
+async function openNearby(step = 0, here = null) {
+  nearby?.stop.abort();
+  const mine = nearby = { stop: new AbortController() };
+  $("add-place").setAttribute("aria-expanded", "true");
+  drawNearby(here ? "もっと広く探しています…" : "いまいる場所を調べています…");
+  try {
+    if (!here) {
+      here = await locate();
+      if (nearby !== mine) return;
+      drawNearby("近くの場所を探しています…");
+    }
+    const found = await findNearby(here, step, mine.stop.signal);
+    if (nearby !== mine) return;
+    const reach = farText(REACH[found.step]);
+    const rows = found.list.map(({ name, kind, far }) => {
+      const b = button("near", "", () => takeNearby(name));
+      b.append(el("span", "", name), el("small", "", [kind, farText(far)].filter(Boolean).join("・")));
+      return b;
+    });
+    if (found.step < REACH.length - 1) rows.push(wideButton(`もっと広く探す（${farText(REACH[found.step + 1])}まで）`, () => openNearby(found.step + 1, here)));
+    const rough = here.rough > 200 ? `。位置が${farText(here.rough)}ほどずれているかもしれません` : "";
+    drawNearby(found.list.length ? `近くの場所（${reach}まで）${rough}` : `${reach}までに、名前の分かる場所がありませんでした${rough}`, ...rows);
+  } catch (err) {
+    if (nearby !== mine) return;
+    if (!err.why) console.error(err);
+    drawNearby(NEARBY_TROUBLE[err.why] ?? NEARBY_TROUBLE.busy, wideButton("もう一度探す", () => openNearby(step, here)));
+  }
+}
+$("add-place").addEventListener("click", () => { if (nearby) closeNearby(); else openNearby(); });
 
 /* 打ち間違いかもしれない所を、送る前に知らせる。「直す」「無視する」を選んだあと、文を確かめて、もう一度「↑」で送る */
 let typos = [];       // 出している候補 [{ from, to }]
@@ -1166,6 +1244,7 @@ $("composer").addEventListener("submit", async (e) => {
   sending = false;
   if (!ok) return;
   entries.push(entry);
+  closeNearby();
   dropTakenToast();
   if ($("draft").value === raw) { $("draft").value = ""; draftGuard.start(""); }
   typos = [];
