@@ -21,6 +21,7 @@ const ASSETS = [
   "./places.js",
   "./nearby.js",
   "./branches.js",
+  "./placekinds.js",
   "./links.js",
   "./areas.js",
   "./sync.js",

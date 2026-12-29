@@ -10,6 +10,7 @@ import { toWords, matches, hitRanges, dateWord, normalize } from "./search.js";
 import { setIndex, findAuto, findByName, readPlaces, spotsIn, bySpot, mentions, visitsTo, cameBack, takeTags, tagAt, MIN_NAME } from "./spots.js";
 import { isChain } from "./places.js";
 import { locate, findNearby, farText, REACH } from "./nearby.js";
+import { open as openPlaces } from "./branches.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
 import { photoZoom, pullToClose, pinchSteps, sideTurn } from "./zoom.js";
@@ -982,7 +983,7 @@ function fitDraft() {
   near.style.maxHeight = "0px"; // 近くの場所の一覧は、ほかのものが決まってから、残った所に出す
   box.style.maxHeight = "none";
   box.style.maxHeight = `${Math.max(72, $("app").clientHeight - head - 48 - ($("composer").offsetHeight - t.offsetHeight - box.offsetHeight))}px`;
-  near.style.maxHeight = `${Math.max(150, Math.min(380, $("app").clientHeight - head - Math.min(need, 96) - ($("composer").offsetHeight - t.offsetHeight)))}px`;
+  near.style.maxHeight = `${Math.max(150, Math.min(460, $("app").clientHeight - head - Math.min(need, 96) - ($("composer").offsetHeight - t.offsetHeight)))}px`;
   const others = $("composer").offsetHeight - t.offsetHeight; // 時刻・写真・候補などの高さ
   const room = Math.max(48, $("app").clientHeight - head - others);
   t.style.height = `${Math.min(need, room)}px`;
@@ -1122,36 +1123,34 @@ async function openNearby(step = 0, here = null) {
   drawNearby(here ? "もっと広く探しています…" : "いまいる場所を調べています…");
   try {
     if (!here) {
+      openPlaces().catch(() => {}); // 測位を待つ間に、目次だけ読んでおく
       here = await locate();
       if (nearby !== mine) return;
       drawNearby("近くの場所を探しています…");
     }
     const rough = here.rough > 200 ? `。位置が${farText(here.rough)}ほどずれているかもしれません` : "";
-    const show = (places, say, ...more) => {
-      const list = places.filter((place) => !place.twin), names = list.map((place) => el("span", "", place.name));
-      const rows = list.map((place, i) => {
-        const b = button("near", "", () => takeNearby(place.name));
-        b.append(names[i], el("small", "", [place.kind, farText(place.far)].filter(Boolean).join("・")));
+    let shown = "";
+    const show = (list, say, ...more) => {
+      const now = list.map(({ name, kind, far }) => [name, kind, farText(far)].join("・")).join("\n");
+      const head = $("draft-nearby").querySelector(".near-head p");
+      if (now === shown && !more.length) { head.textContent = say + rough; return; } // 並びが同じなら、描き直さない
+      shown = now;
+      drawNearby(say + rough, ...list.map(({ name, kind, far }) => {
+        const b = button("near", "", () => takeNearby(name));
+        b.append(el("span", "", name), el("small", "", [kind, farText(far)].filter(Boolean).join("・")));
         return b;
-      });
-      drawNearby(say + rough, ...rows, ...more);
+      }), ...more);
       mine.shown = true;
-      return () => list.forEach((place, i) => { // 支店名があとから分かったとき
-        if (!place.twin && names[i].textContent === place.name) return;
-        nearbyDrawn = performance.now();
-        if (place.twin) names[i].parentElement.remove(); else names[i].textContent = place.name;
-      });
     };
-    const found = await findNearby(here, step, mine.stop.signal, (list) => { if (nearby === mine) show(list, "近くのチェーン店。ほかも探しています…"); });
+    const { list, step: at, only, full } = await findNearby(here, step, mine.stop.signal, (some) => { if (nearby === mine) show(some, `近くの場所 ${some.length}件。まだ探しています…`); });
     if (nearby !== mine) return;
-    const reach = farText(REACH[found.step]);
-    if (found.only) {
-      show(found.list, `${found.only === "offline" ? "圏外なので" : "地図のサービスが混んでいるので"}、チェーン店だけ出しています（${reach}まで）`, wideButton("もう一度探す", () => openNearby(step, here)));
+    const reach = farText(REACH[at]);
+    if (only) {
+      show(list, `${only === "offline" ? "圏外なので" : "地図のサービスが混んでいるので"}、一部だけ出しています（${reach}まで）`, wideButton("もう一度探す", () => openNearby(step, here)));
       return;
     }
-    const wider = found.step < REACH.length - 1 ? [wideButton(`もっと広く探す（${farText(REACH[found.step + 1])}まで）`, () => openNearby(found.step + 1, here))] : [];
-    const update = show(found.list, found.list.length ? `近くの場所（${reach}まで）` : `${reach}までに、名前の分かる場所がありませんでした`, ...wider);
-    found.late.then(() => { if (nearby === mine) update(); });
+    const wider = at < REACH.length - 1 ? [wideButton(full ? "もっと遠くまで出す" : `もっと広く探す（${farText(REACH[at + 1])}まで）`, () => openNearby(at + 1, here))] : [];
+    show(list, list.length ? `近くの場所 ${list.length}件（${full ? "近い順" : `${reach}まで`}）` : `${reach}までに、名前の分かる場所がありませんでした`, ...wider);
   } catch (err) {
     if (nearby !== mine) return;
     if (!err.why) console.error(err);

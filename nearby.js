@@ -1,13 +1,14 @@
 // いまいる場所のまわりにある店や施設の名前を探す。地図のデータは OpenStreetMap（無料・キー不要）。
 // 外へ送るのは、およそ10m単位に丸めた今の場所だけ。日記の文は送らない
 import { normalize } from "./search.js";
-import { away, addOfficial, addBranches, officialNear, mergeOfficial, warm } from "./branches.js";
+import { away, addOfficial, addBranches, officialNear, placesNear, combine } from "./branches.js";
+import { foodKind } from "./placekinds.js";
 
 const SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]; // 混んでいるときは次へ
-export const REACH = [300, 1000, 3000]; // 探す広さ（m）
-const ENOUGH = 5;    // これより少なければ、自動で1段広げる
-const MOST = 80;     // 並べる数
-const SPARSE = 3;    // 1km以内のチェーン店がこれより少なければ、店の少ない所とみなす
+export const REACH = [500, 1500, 3000]; // 探す広さ（m）
+const ENOUGH = 15;   // これより少なければ、自動で1段広げる
+const MOST = 150;    // 並べる数。1段広げるごとに、この数だけ増やす
+const SPARSE = 3;    // 1.5km以内のチェーン店がこれより少なければ、店の少ない所とみなす
 const HEDGE = 3000;  // 2つ目のサーバーにも聞くまでの時間
 const GOOD = 50;     // おおよその測位を、そのまま使ってよいずれ（m）
 const KEEP = 300000; // 同じ所でもう一度押したとき、探し直さずに使い回す時間
@@ -16,6 +17,8 @@ const KINDS = {
   station: "駅", halt: "駅", tram_stop: "電停", services: "サービスエリア・道の駅", rest_area: "休憩所・道の駅", aerodrome: "空港", terminal: "空港",
   bus_station: "バスターミナル", ferry_terminal: "のりば", cafe: "カフェ", restaurant: "食事", fast_food: "食事", food_court: "食事", pub: "居酒屋", bar: "バー",
   ice_cream: "アイス", convenience: "コンビニ", supermarket: "スーパー", mall: "ショッピングモール", department_store: "百貨店", bakery: "パン", confectionery: "お菓子",
+  car: "車", car_repair: "車の整備", clothes: "服", shoes: "靴", optician: "めがね", hairdresser: "美容室", beauty: "美容", laundry: "クリーニング", dry_cleaning: "クリーニング", alcohol: "酒屋", florist: "花",
+  electronics: "電器", mobile_phone: "携帯電話", doityourself: "ホームセンター", furniture: "家具", second_hand: "リサイクル", seafood: "魚", butcher: "肉", greengrocer: "八百屋", veterinary: "動物病院",
   gift: "おみやげ", books: "本", chemist: "ドラッグストア", pharmacy: "薬局", hotel: "ホテル", guest_house: "宿", hostel: "宿", motel: "宿", camp_site: "キャンプ場",
   museum: "博物館・美術館", gallery: "ギャラリー", zoo: "動物園", aquarium: "水族館", theme_park: "遊園地", viewpoint: "展望", attraction: "見どころ", picnic_site: "休憩所",
   place_of_worship: "神社・寺など", public_bath: "温泉・銭湯", hospital: "病院", clinic: "医院", doctors: "医院", dentist: "歯科", post_office: "郵便局", bank: "銀行",
@@ -54,6 +57,7 @@ function nameOf(t) {
   return name;
 }
 function kindOf(t) {
+  if (/^(?:restaurant|fast_food)$/.test(t.amenity)) { const food = /ramen/.test(t.cuisine) ? "ラーメン" : foodKind(t.name); if (food) return food; }
   for (const k of TAGS) if (t[k] && KINDS[t[k]]) return KINDS[t[k]];
   return REST[TAGS.find((k) => t[k] && REST[k])] ?? "";
 }
@@ -72,7 +76,7 @@ export function arrange(elements, here) {
     const name = nameOf(t), lacks = lacksBranch(t, name), key = lacks ? e : normalize(name), far = away(here, e);
     if (Number.isFinite(far) && (!found.has(key) || far < found.get(key).far)) found.set(key, { name, kind: kindOf(t), far, lacks, at: { lat: e.lat, lon: e.lon, bounds: e.bounds }, brands: [name, t.name, t.brand, t["brand:ja"], t["brand:en"], t["name:ja"], t["name:en"]].filter(Boolean), wiki: t["brand:wikidata"] });
   }
-  return [...found.values()].sort((a, b) => a.far - b.far).slice(0, MOST);
+  return [...found.values()].sort((a, b) => a.far - b.far).slice(0, MOST * REACH.length);
 }
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -112,35 +116,42 @@ async function ask(query, signal) {
 
 const kept = new Map(); // 場所と広さ → { at, list }
 /** まわりの名前を探す。step は REACH の何番目から始めるか。少なければ自動で広げる。
-    { list, step, late, only } を返す。late は、残りの支店名を調べ終わると済む。only は、地図のサービスが使えず、表の店だけのときの理由。
-    early(list) は、表で分かるチェーン店を、地図のサービスの返事より先に受け取る */
-export async function findNearby(here, step, signal, early) {
-  const chains = (n) => officialNear(here, REACH[n]).catch(() => []);
-  const fresh = (n) => { const old = kept.get(`${here.lat},${here.lon},${n}`); return old && Date.now() - old.at < KEEP ? old.list : null; };
-  if (step === 0 && !fresh(0)) { // 店の少ない所では、初めから1段広く聞く
+    { list, step, only, full } を返す。full は、多すぎて近い順に打ち切ったこと。only は、地図のサービスが使えず、ほかのデータの店だけのときの理由。
+    3つのデータは届く早さが違うので、届くたびに、そこまでの一覧を some(list) へ渡す */
+export async function findNearby(here, step, signal, some) {
+  let osm = [], chains = [], places = [], only = null;
+  const most = () => MOST * (step + 1), whole = () => combine(osm, chains, places, most());
+  const paint = () => { if (!signal.aborted) { const list = whole(); if (list.length) some(list); } };
+  const old = (n) => { const o = kept.get(`${here.lat},${here.lon},${n}`); return o && Date.now() - o.at < KEEP ? o.list : null; };
+  if (step === 0 && !old(0)) { // 店の少ない所では、初めから1段広く聞く
     const around = await Promise.race([officialNear(here, REACH[1]).catch(() => null), wait(500)]);
     if (around && around.length < SPARSE) step = 1;
   }
   for (;; step++) {
-    let list = fresh(step);
+    let list = old(step);
     if (!list) {
-      let waiting = true;
-      const near = chains(step);
-      near.then((found) => { if (waiting && found.length && !signal.aborted) early(found.slice(0, MOST)); });
+      const others = Promise.all([
+        officialNear(here, REACH[step]).then((found) => { chains = found; paint(); }).catch(console.warn),
+        placesNear(here, REACH[step], (found) => { places = found; paint(); }).then((found) => { places = found; paint(); }).catch(console.warn),
+      ]);
       try {
         if (navigator.onLine === false) throw failed("offline");
-        warm(here);
-        list = arrange(await ask(question(here, REACH[step]), signal), here);
+        const found = arrange(await ask(question(here, REACH[step]), signal), here);
+        await addOfficial(found);
+        osm = found; only = null;
+        paint();
+        await addBranches(found);
       } catch (err) {
-        const found = signal.aborted ? [] : await near;
-        if (!found.length) throw err;
-        return { list: found.slice(0, MOST), step, late: Promise.resolve(), only: err.why };
-      } finally { waiting = false; }
-      await addOfficial(list);
-      list = mergeOfficial(list, await near).slice(0, MOST);
-      kept.set(`${here.lat},${here.lon},${step}`, { at: Date.now(), list });
+        if (signal.aborted) throw err;
+        only = err.why ?? "busy";
+      }
+      await others;
+      signal.throwIfAborted();
+      list = whole();
+      if (only && !list.length) throw failed(only);
+      if (!only) kept.set(`${here.lat},${here.lon},${step}`, { at: Date.now(), list });
     }
-    if (list.length >= ENOUGH || step === REACH.length - 1) return { list, step, late: addBranches(list) };
+    if (only || list.length >= ENOUGH || step === REACH.length - 1) return { list, step, only, full: list.length >= most() };
   }
 }
 
