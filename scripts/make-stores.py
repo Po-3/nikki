@@ -20,6 +20,8 @@ KINDS = set("""convenience supermarket variety_store chemist pharmacy clothes sh
 ADD_TEN = {"seven_eleven_jp", "lawson_jp", "seicomart_jp", "mcdonalds_jp", "my_basket_jp", "burger_king_jp", "create_sd_jp", "hard_off_jp", "yossix_jp", "anytime_fitness_jp"}
 # 自販機・ATM・病院・郵便局など、店でないか、支店名を足さなくてよいもの（大きいので落とさない）
 SKIP = re.compile("dydo|suntory|aed_|gov_|japan_post|ntt_|_bank_|seventeen_ice|otsuka|enet_|pudo|locker|ecube|park|takarakuji|waterpoint|ucc_|wash_house|kumon|eco_q|_ev_|spacer|magic_machine|smart_exchange")
+# 世界共通の名前で集められている、日本の店の多いもの
+MORE = {"arcland", "ikea", "lego", "lush", "maruzen_junkudo", "nissan", "origin_toshu", "pandora", "taito", "uniqlo"}
 JA = re.compile("[ぁ-んァ-ヶ一-龠]")
 
 def get(path):
@@ -32,13 +34,24 @@ def tidy(s):
     s = re.sub(r"^(.店?) (.店?)$", r"\1\2", s)                  # 「日　高」
     return s.split("/")[0].strip() if "店/" in s else s
 
+def split(name, p):
+    """支店名の欄が無く「タイトーステーション 新宿店」のように続けて書いてあるものを、店の名前と支店名に分ける"""
+    name = tidy(name.replace("株式会社", ""))
+    if not name.endswith("店"): return name, ""
+    for brand in map(tidy, (p.get("brand:ja"), p.get("name:ja"), p.get("brand"))):
+        cut = name.find(brand) + len(brand) if brand and brand in name else 0
+        if cut and name[cut:].strip() and " " not in name[cut:].strip(): return name[:cut], name[cut:].strip()
+    brand, _, branch = name.rpartition(" ")
+    return (brand, branch) if brand else (tidy(p.get("brand:ja") or p.get("brand")), name)
+
 def store(spider, f):
     p, g = f["properties"], f.get("geometry") or {}
     kind = next((p[k] for k in ("shop", "amenity", "tourism", "leisure") if p.get(k)), "")
     if g.get("type") != "Point" or kind not in KINDS: return None
     lon, lat = g["coordinates"]
-    if not (20 < lat < 46 and 122 < lon < 154): return None
+    if not (20 < lat < 46 and 122 < lon < 154) or p.get("addr:country", "JP") != "JP": return None
     brand, branch = tidy(p.get("brand:ja") if not p.get("name") else p["name"]), tidy(p.get("branch"))
+    if not branch and p.get("name"): brand, branch = split(p["name"], p)
     if not brand or not JA.search(branch): return None
     if brand.endswith(branch): brand = brand[:-len(branch)].strip()
     if branch.startswith(brand): branch = branch[len(brand):].strip()
@@ -49,7 +62,7 @@ def store(spider, f):
 def main(work):
     work.mkdir(parents=True, exist_ok=True)
     run = json.loads(get("latest.json"))["run_id"]
-    names = [r["spider"] for r in json.loads(get(f"{run}/stats/_results.json"))["results"] if r["spider"].endswith("_jp") and r["features"] and not SKIP.search(r["spider"])]
+    names = [r["spider"] for r in json.loads(get(f"{run}/stats/_results.json"))["results"] if (r["spider"].endswith("_jp") or r["spider"] in MORE) and r["features"] and not SKIP.search(r["spider"])]
     def load(name):
         path = work / f"{name}.geojson"
         if not path.exists(): path.write_bytes(get(f"{run}/output/{name}.geojson"))

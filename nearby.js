@@ -1,7 +1,7 @@
 // いまいる場所のまわりにある店や施設の名前を探す。地図のデータは OpenStreetMap（無料・キー不要）。
 // 外へ送るのは、およそ10m単位に丸めた今の場所だけ。日記の文は送らない
 import { normalize } from "./search.js";
-import { away, addBranches } from "./branches.js";
+import { away, addBranches, warm } from "./branches.js";
 
 const SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]; // 混んでいるときは次へ
 export const REACH = [300, 1000, 3000]; // 探す広さ（m）
@@ -108,6 +108,7 @@ export async function findNearby(here, step, signal) {
     let list = old && Date.now() - old.at < KEEP ? old.list : null;
     if (!list) {
       if (navigator.onLine === false) throw failed("offline");
+      warm(here);
       list = arrange(await ask(question(here, REACH[step]), signal), here);
       kept.set(key, { at: Date.now(), list });
     }

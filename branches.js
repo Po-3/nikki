@@ -5,7 +5,7 @@
 const CATALOG = "https://stac.overturemaps.org/catalog.json"; // 毎月変わる、最新の版の名前
 const TILES = "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles";
 const Z = 14;
-const SAME = 40;          // 同じ店とみなす、ずれの上限（m）
+const SAME = 120;         // 同じ店とみなす、ずれの上限（m）
 const BUDGET = 5_000_000; // 1回に読む量の上限（バイト）。都心は1区画で4MBほどになる
 
 /** 今の場所からの距離（m）。建物や公園は、いちばん近い端まで。中にいれば 0 */
@@ -137,6 +137,8 @@ const tileOf = ({ lat, lon }) => [(lon + 180) / 360 * 2 ** Z, (1 - Math.asinh(Ma
 /* ---------- 公式の店舗一覧の表（stores/） ---------- */
 const CELL = 4;       // 1度をいくつに分けてあるか。make-stores.py と同じにする
 const OFFICIAL = 150; // 地図と公式の一覧の、位置のずれの上限（m）
+// 地図では古い名前や別の書き方が多いもの → 公式の一覧での名前（plain の形）
+const ALIAS = { エネオス: "eneos", 出光: "apollostation", 昭和シェル: "apollostation", 昭和シェル石油: "apollostation", コスモ石油: "コスモ" };
 const sheets = new Map(); // 区画 → 店の一覧
 function sheet(key) {
   if (!sheets.has(key)) {
@@ -159,7 +161,7 @@ const sheetOf = ({ lat, lon }) => `${Math.floor(lat * CELL)}_${Math.floor(lon * 
 
 /** 同じチェーンの、いちばん近い店の名前。2番目の店と紛らわしいときは付けない */
 export function officialName(item, list) {
-  const names = item.brands.map(plain);
+  const names = item.brands.map(plain).map((n) => ALIAS[n] ?? n);
   const near = list.filter((s) => names.includes(s.same) || (s.wiki && s.wiki === item.wiki)).map((s) => ({ s, far: away(s, item.at) })).filter((n) => n.far <= OFFICIAL).sort((a, b) => a.far - b.far);
   const [one, two] = near;
   return !one || (two && two.s.branch !== one.s.branch && two.far < one.far * 2 + 10) ? null : plain(one.s.branch).includes(one.s.same) ? one.s.branch : `${one.s.brand} ${one.s.branch}`;
@@ -167,11 +169,20 @@ export function officialName(item, list) {
 
 /** 店の名前に合う、支店名つきの名前。候補が、書き方の違いではなく2つ以上に割れたら、間違えないように付けない */
 export function branchName(item, list) {
-  const base = plain(item.name);
+  const last = plain(item.name.split(" ").at(-1)); // 「ファッションプラザ パシオス」は「パシオス」でも探す
+  return named(plain(item.name), item, list) ?? (last.length >= 3 ? named(last, item, list) : null);
+}
+function named(base, item, list) {
   const hits = list.filter((s) => s.key.startsWith(base) && s.key !== base && !OTHER.test(s.key.slice(base.length)) && away(s, item.at) <= SAME);
   const rest = (s) => s.key.slice(base.length).replace(/[ヶが]/g, "ケ");
   const full = hits.reduce((a, b) => (a && rest(a).length >= rest(b).length ? a : b), null); // 「駅前店」と「〇〇駅前店」なら、長いほう
   return full && hits.every((s) => rest(full).endsWith(rest(s))) ? full.name : null;
+}
+
+/** 今いる区画を先に読み始める。店の一覧を待つ間に済ませるため。失敗は addBranches が扱う */
+export function warm(here) {
+  sheet(sheetOf(here)).catch(() => {});
+  tile(tileOf(here)).then((t) => t.shops()).catch(() => {});
 }
 
 /** 並べる店のうち、支店名の無いもの（at が付いている）の name を書き換える。読めなければ、元の名前のまま。
