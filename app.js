@@ -1085,6 +1085,7 @@ function closeNearby() {
   fitDraft();
   setTimeout(tidyDraft); // キーボードを閉じてから一覧を消したとき
 }
+let nearbyDrawn = 0; // 一覧の並びが最後に変わった時刻
 function drawNearby(say, ...rows) {
   const head = el("div", "near-head"), close = button("icon", "近くの場所を閉じる", closeNearby);
   close.innerHTML = CROSS;
@@ -1092,13 +1093,16 @@ function drawNearby(say, ...rows) {
   words.setAttribute("role", "status");
   head.append(words, close);
   const box = $("draft-nearby");
+  const top = nearby.shown && rows.length ? box.scrollTop : 0; // 見ている途中で増えたときは、位置を保つ
   box.replaceChildren(head, ...rows, el("small", "", "地図 © OpenStreetMap の協力者、All The Places、Overture Maps。送るのは今の場所だけで、日記の文は送りません"));
   keepKeyboard(...box.querySelectorAll("button"));
   box.hidden = false;
-  box.scrollTop = 0;
+  box.scrollTop = top;
+  nearbyDrawn = performance.now();
   fitDraft();
 }
 function takeNearby(name) {
+  if (performance.now() - nearbyDrawn < 350) return; // 並びが変わった直後は、別の店を押してしまうので受け付けない
   const t = $("draft");
   t.setRangeText(name, t.selectionStart, t.selectionEnd, "end");
   const at = t.selectionEnd;
@@ -1122,19 +1126,32 @@ async function openNearby(step = 0, here = null) {
       if (nearby !== mine) return;
       drawNearby("近くの場所を探しています…");
     }
-    const found = await findNearby(here, step, mine.stop.signal);
+    const rough = here.rough > 200 ? `。位置が${farText(here.rough)}ほどずれているかもしれません` : "";
+    const show = (places, say, ...more) => {
+      const list = places.filter((place) => !place.twin), names = list.map((place) => el("span", "", place.name));
+      const rows = list.map((place, i) => {
+        const b = button("near", "", () => takeNearby(place.name));
+        b.append(names[i], el("small", "", [place.kind, farText(place.far)].filter(Boolean).join("・")));
+        return b;
+      });
+      drawNearby(say + rough, ...rows, ...more);
+      mine.shown = true;
+      return () => list.forEach((place, i) => { // 支店名があとから分かったとき
+        if (!place.twin && names[i].textContent === place.name) return;
+        nearbyDrawn = performance.now();
+        if (place.twin) names[i].parentElement.remove(); else names[i].textContent = place.name;
+      });
+    };
+    const found = await findNearby(here, step, mine.stop.signal, (list) => { if (nearby === mine) show(list, "近くのチェーン店。ほかも探しています…"); });
     if (nearby !== mine) return;
     const reach = farText(REACH[found.step]);
-    const list = found.list.filter((place) => !place.twin), names = list.map((place) => el("span", "", place.name));
-    const rows = list.map((place, i) => {
-      const b = button("near", "", () => takeNearby(place.name));
-      b.append(names[i], el("small", "", [place.kind, farText(place.far)].filter(Boolean).join("・")));
-      return b;
-    });
-    found.late.then(() => list.forEach((place, i) => { names[i].textContent = place.name; if (place.twin) names[i].parentElement.remove(); })); // 電波が遅く、支店名があとから分かったとき
-    if (found.step < REACH.length - 1) rows.push(wideButton(`もっと広く探す（${farText(REACH[found.step + 1])}まで）`, () => openNearby(found.step + 1, here)));
-    const rough = here.rough > 200 ? `。位置が${farText(here.rough)}ほどずれているかもしれません` : "";
-    drawNearby(found.list.length ? `近くの場所（${reach}まで）${rough}` : `${reach}までに、名前の分かる場所がありませんでした${rough}`, ...rows);
+    if (found.only) {
+      show(found.list, `${found.only === "offline" ? "圏外なので" : "地図のサービスが混んでいるので"}、チェーン店だけ出しています（${reach}まで）`, wideButton("もう一度探す", () => openNearby(step, here)));
+      return;
+    }
+    const wider = found.step < REACH.length - 1 ? [wideButton(`もっと広く探す（${farText(REACH[found.step + 1])}まで）`, () => openNearby(found.step + 1, here))] : [];
+    const update = show(found.list, found.list.length ? `近くの場所（${reach}まで）` : `${reach}までに、名前の分かる場所がありませんでした`, ...wider);
+    found.late.then(() => { if (nearby === mine) update(); });
   } catch (err) {
     if (nearby !== mine) return;
     if (!err.why) console.error(err);

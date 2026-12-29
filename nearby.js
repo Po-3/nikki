@@ -1,13 +1,15 @@
 // いまいる場所のまわりにある店や施設の名前を探す。地図のデータは OpenStreetMap（無料・キー不要）。
 // 外へ送るのは、およそ10m単位に丸めた今の場所だけ。日記の文は送らない
 import { normalize } from "./search.js";
-import { away, addBranches, warm } from "./branches.js";
+import { away, addOfficial, addBranches, officialNear, mergeOfficial, warm } from "./branches.js";
 
 const SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]; // 混んでいるときは次へ
 export const REACH = [300, 1000, 3000]; // 探す広さ（m）
 const ENOUGH = 5;    // これより少なければ、自動で1段広げる
 const MOST = 80;     // 並べる数
-const PATIENCE = 3000; // 支店名を調べ終わるのを待つ時間。過ぎたら先に一覧を出す
+const SPARSE = 3;    // 1km以内のチェーン店がこれより少なければ、店の少ない所とみなす
+const HEDGE = 3000;  // 2つ目のサーバーにも聞くまでの時間
+const GOOD = 50;     // おおよその測位を、そのまま使ってよいずれ（m）
 const KEEP = 300000; // 同じ所でもう一度押したとき、探し直さずに使い回す時間
 
 const KINDS = {
@@ -61,61 +63,84 @@ const CHAIN = /^(?:cafe|restaurant|fast_food|pub|bar|ice_cream|pharmacy|karaoke_
 const lacksBranch = (t, name) => (t.shop || t.craft || CHAIN.test(t.amenity)) && !t.branch && !/(?:店|営業所|SS)$/.test(name);
 
 /** 地図のデータを、近い順の [{ name, kind, far }] にする。同じ名前は、近いほうだけ残す。
-    支店名の無い店は、あとで branches.js が調べて、名前と、同じ名前の片付けをする。そのための at（位置）・brands・wiki を付けて、全部残す */
+    支店名の無い店（lacks）は、あとで branches.js が調べて、名前と、同じ名前の片付けをするので、全部残す。at（位置）・brands・wiki はそのときに使う */
 export function arrange(elements, here) {
   const found = new Map();
   for (const e of elements) {
     const t = e.tags;
     if (!t?.name || (t.tourism === "information" && !t.amenity && !t.shop && !/^(?:office|visitor_centre)$/.test(t.information))) continue; // 案内板
     const name = nameOf(t), lacks = lacksBranch(t, name), key = lacks ? e : normalize(name), far = away(here, e);
-    if (Number.isFinite(far) && (!found.has(key) || far < found.get(key).far)) found.set(key, { name, kind: kindOf(t), far, ...(lacks && { at: { lat: e.lat, lon: e.lon, bounds: e.bounds }, brands: [name, t.name, t.brand, t["brand:ja"], t["brand:en"], t["name:ja"], t["name:en"]].filter(Boolean), wiki: t["brand:wikidata"] }) });
+    if (Number.isFinite(far) && (!found.has(key) || far < found.get(key).far)) found.set(key, { name, kind: kindOf(t), far, lacks, at: { lat: e.lat, lon: e.lon, bounds: e.bounds }, brands: [name, t.name, t.brand, t["brand:ja"], t["brand:en"], t["name:ja"], t["name:en"]].filter(Boolean), wiki: t["brand:wikidata"] });
   }
   return [...found.values()].sort((a, b) => a.far - b.far).slice(0, MOST);
 }
 
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const failed = (why) => Object.assign(new Error(why), { why });
 
-/** 端末に今の場所を聞く。{ lat, lon, rough: 何mくらいずれているかもしれないか } */
+/** 端末に今の場所を聞く。{ lat, lon, rough: 何mくらいずれているかもしれないか }。
+    くわしい測位は数秒かかることがあるので、おおよその測位も同時に頼み、十分に正確（GOOD 以内）なら先に使う */
 export function locate() {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return reject(failed("none"));
-    navigator.geolocation.getCurrentPosition(
-      ({ coords: c }) => resolve({ lat: Number(c.latitude.toFixed(4)), lon: Number(c.longitude.toFixed(4)), rough: c.accuracy }),
-      (err) => reject(failed(err.code === 1 ? "denied" : "lost")),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
-    );
-  });
+  const ask = (enableHighAccuracy) => new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+    ({ coords: c }) => resolve({ lat: Number(c.latitude.toFixed(4)), lon: Number(c.longitude.toFixed(4)), rough: c.accuracy }),
+    (err) => reject(failed(err.code === 1 ? "denied" : "lost")),
+    { enableHighAccuracy, timeout: 12000, maximumAge: 30000 },
+  ));
+  if (!navigator.geolocation) return Promise.reject(failed("none"));
+  const exact = ask(true), quick = ask(false);
+  return Promise.any([exact, quick.then((here) => (here.rough <= GOOD ? here : exact))]).catch((err) => quick.catch(() => { throw err.errors[0]; })); // くわしい測位だけ失敗したら、おおよそで
 }
 
+/** 1つ目のサーバーに聞き、断られるか HEDGE 待っても返らなければ、2つ目にも聞く。先に返ったほうを使う */
 async function ask(query, signal) {
-  for (const server of SERVERS) {
-    try {
-      const res = await fetch(server, { method: "POST", body: new URLSearchParams({ data: query }), referrerPolicy: "no-referrer", credentials: "omit", signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
-      const data = res.ok && await res.json();
-      if (data && !/error/i.test(data.remark ?? "")) return data.elements;
-    } catch (err) {
-      if (signal.aborted) throw err;
-    }
-  }
-  throw failed("busy");
+  const done = new AbortController();
+  const one = async (server) => {
+    const res = await fetch(server, { method: "POST", body: new URLSearchParams({ data: query }), referrerPolicy: "no-referrer", credentials: "omit", signal: AbortSignal.any([signal, done.signal, AbortSignal.timeout(12000)]) });
+    const data = res.ok && await res.json();
+    if (!data || /error/i.test(data.remark ?? "")) throw failed("busy");
+    return data.elements;
+  };
+  const first = one(SERVERS[0]);
+  const second = Promise.race([first.then(() => {}, () => {}), wait(HEDGE)]).then(() => (done.signal.aborted ? [] : one(SERVERS[1])));
+  try {
+    return await Promise.any([first.then((list) => { done.abort(); return list; }), second]);
+  } catch (err) {
+    signal.throwIfAborted();
+    throw failed("busy");
+  } finally { done.abort(); }
 }
 
 const kept = new Map(); // 場所と広さ → { at, list }
-/** まわりの名前を探す。step は REACH の何番目から始めるか。少なければ自動で広げる。{ list, step, late } を返す。late は、支店名を調べ終わると済む */
-export async function findNearby(here, step, signal) {
+/** まわりの名前を探す。step は REACH の何番目から始めるか。少なければ自動で広げる。
+    { list, step, late, only } を返す。late は、残りの支店名を調べ終わると済む。only は、地図のサービスが使えず、表の店だけのときの理由。
+    early(list) は、表で分かるチェーン店を、地図のサービスの返事より先に受け取る */
+export async function findNearby(here, step, signal, early) {
+  const chains = (n) => officialNear(here, REACH[n]).catch(() => []);
+  const fresh = (n) => { const old = kept.get(`${here.lat},${here.lon},${n}`); return old && Date.now() - old.at < KEEP ? old.list : null; };
+  if (step === 0 && !fresh(0)) { // 店の少ない所では、初めから1段広く聞く
+    const around = await Promise.race([officialNear(here, REACH[1]).catch(() => null), wait(500)]);
+    if (around && around.length < SPARSE) step = 1;
+  }
   for (;; step++) {
-    const key = `${here.lat},${here.lon},${step}`, old = kept.get(key);
-    let list = old && Date.now() - old.at < KEEP ? old.list : null;
+    let list = fresh(step);
     if (!list) {
-      if (navigator.onLine === false) throw failed("offline");
-      warm(here);
-      list = arrange(await ask(question(here, REACH[step]), signal), here);
-      kept.set(key, { at: Date.now(), list });
+      let waiting = true;
+      const near = chains(step);
+      near.then((found) => { if (waiting && found.length && !signal.aborted) early(found.slice(0, MOST)); });
+      try {
+        if (navigator.onLine === false) throw failed("offline");
+        warm(here);
+        list = arrange(await ask(question(here, REACH[step]), signal), here);
+      } catch (err) {
+        const found = signal.aborted ? [] : await near;
+        if (!found.length) throw err;
+        return { list: found.slice(0, MOST), step, late: Promise.resolve(), only: err.why };
+      } finally { waiting = false; }
+      await addOfficial(list);
+      list = mergeOfficial(list, await near).slice(0, MOST);
+      kept.set(`${here.lat},${here.lon},${step}`, { at: Date.now(), list });
     }
-    if (list.length < ENOUGH && step < REACH.length - 1) continue;
-    const late = addBranches(list);
-    await Promise.race([late, new Promise((done) => setTimeout(done, PATIENCE))]);
-    return { list, step, late };
+    if (list.length >= ENOUGH || step === REACH.length - 1) return { list, step, late: addBranches(list) };
   }
 }
 

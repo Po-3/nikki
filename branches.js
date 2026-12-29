@@ -159,12 +159,31 @@ function sheet(key) {
 }
 const sheetOf = ({ lat, lon }) => `${Math.floor(lat * CELL)}_${Math.floor(lon * CELL)}`;
 
+const sameBrand = (item, s) => item.brands.some((n) => { const name = plain(n); return (ALIAS[name] ?? name) === s.same || (s.same.length > 2 && name.startsWith(s.same)); }) || (!!s.wiki && s.wiki === item.wiki);
+const fullName = (s) => (plain(s.branch).includes(s.same) ? s.branch : `${s.brand} ${s.branch}`);
+
 /** 同じチェーンの、いちばん近い店の名前。2番目の店と紛らわしいときは付けない */
 export function officialName(item, list) {
-  const names = item.brands.map(plain).map((n) => ALIAS[n] ?? n);
-  const near = list.filter((s) => names.includes(s.same) || (s.wiki && s.wiki === item.wiki)).map((s) => ({ s, far: away(s, item.at) })).filter((n) => n.far <= OFFICIAL).sort((a, b) => a.far - b.far);
-  const [one, two] = near;
-  return !one || (two && two.s.branch !== one.s.branch && two.far < one.far * 2 + 10) ? null : plain(one.s.branch).includes(one.s.same) ? one.s.branch : `${one.s.brand} ${one.s.branch}`;
+  const [one, two] = list.filter((s) => sameBrand(item, s)).map((s) => ({ s, far: away(s, item.at) })).filter((n) => n.far <= OFFICIAL).sort((a, b) => a.far - b.far);
+  return !one || (two && two.s.branch !== one.s.branch && two.far < one.far * 2 + 10) ? null : fullName(one.s);
+}
+
+/** 表だけで分かる、まわりのチェーン店 [{ name, kind, far, store }]。近い順。地図のサービスより先に出せる */
+export async function officialNear(here, reach) {
+  const up = reach / 111000, side = up / Math.cos(here.lat * Math.PI / 180);
+  const keys = new Set([-1, 1].flatMap((a) => [-1, 1].map((b) => sheetOf({ lat: here.lat + a * up, lon: here.lon + b * side }))));
+  const found = new Map(); // 区画の端の店は、両方の表に入っている
+  for (const s of (await Promise.all([...keys].map(sheet))).flat()) {
+    const far = away(here, s), name = fullName(s);
+    if (far <= reach && !(found.get(name)?.far <= far)) found.set(name, { name, kind: "", far, store: s });
+  }
+  return [...found.values()].sort((a, b) => a.far - b.far);
+}
+
+/** 地図の一覧に、表にしか無い店を足す */
+export function mergeOfficial(items, officials) {
+  const missing = officials.filter(({ store }) => !items.some((i) => sameBrand(i, store) && away(store, i.at) <= OFFICIAL));
+  return [...items, ...missing.map((o) => ({ ...o, kind: items.find((i) => sameBrand(i, o.store))?.kind ?? "" }))].sort((a, b) => a.far - b.far);
 }
 
 /** 店の名前に合う、支店名つきの名前。候補が、書き方の違いではなく2つ以上に割れたら、間違えないように付けない */
@@ -179,36 +198,42 @@ function named(base, item, list) {
   return full && hits.every((s) => rest(full).endsWith(rest(s))) ? full.name : null;
 }
 
-/** 今いる区画を先に読み始める。店の一覧を待つ間に済ませるため。失敗は addBranches が扱う */
-export function warm(here) {
-  sheet(sheetOf(here)).catch(() => {});
-  tile(tileOf(here)).then((t) => t.shops()).catch(() => {});
+/** Overture Maps の、今いる区画を先に読み始める。失敗は addBranches が扱う */
+export const warm = (here) => { tile(tileOf(here)).then((t) => t.shops()).catch(() => {}); };
+
+const corner = ({ at }) => (at.bounds ? { lat: at.bounds.minlat, lon: at.bounds.minlon } : at);
+/** 同じ名前が2つ以上あれば、遠いほうに twin を付ける */
+function markTwins(items) {
+  const seen = new Set();
+  for (const item of items) { const key = plain(item.name); item.twin = seen.has(key); seen.add(key); }
 }
 
-/** 並べる店のうち、支店名の無いもの（at が付いている）の name を書き換える。読めなければ、元の名前のまま。
-    書き換えて同じ名前が2つになったら、遠いほうに twin を付ける */
-export async function addBranches(items) {
-  const corner = ({ at }) => (at.bounds ? { lat: at.bounds.minlat, lon: at.bounds.minlon } : at);
-  await Promise.all(items.filter((i) => i.at).map(async (item) => {
+/** 支店名の無い店（lacks が付いている）の name を、表の名前に書き換える */
+export async function addOfficial(items) {
+  await Promise.all(items.filter((i) => i.lacks).map(async (item) => {
     try {
       const name = officialName(item, await sheet(sheetOf(corner(item))));
-      if (name) { item.name = name; delete item.at; }
+      if (name) { item.name = name; item.lacks = false; }
     } catch (err) { console.warn(err); }
   }));
+  markTwins(items);
+}
+
+/** 表に無かった店の name を、Overture Maps の名前に書き換える。読めなければ、元の名前のまま */
+export async function addBranches(items) {
   let spent = 0;
-  const groups = Map.groupBy(items.filter((i) => i.at), (i) => tileOf(corner(i)));
+  const groups = Map.groupBy(items.filter((i) => i.lacks), (i) => tileOf(corner(i)));
   for (const [key, group] of groups) { // 近い順に並んでいるので、近い区画から読む
     try {
       const t = await tile(key);
       if (spent && spent + t.length > BUDGET) continue;
       spent += t.length;
       const list = await t.shops();
-      for (const item of group) { item.name = branchName(item, list) ?? item.name; delete item.at; }
+      for (const item of group) { item.name = branchName(item, list) ?? item.name; item.lacks = false; }
     } catch (err) {
       read.delete(key);
       console.warn(err);
     }
   }
-  const seen = new Set();
-  for (const item of items) { const key = plain(item.name); item.twin = seen.has(key); seen.add(key); }
+  markTwins(items);
 }

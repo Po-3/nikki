@@ -88,6 +88,9 @@ self.addEventListener("fetch", (e) => {
     const hit = request.mode === "navigate"
       ? await cache.match("./")
       : await cache.match(request, { ignoreSearch: true });
-    return hit || fetch(request);
+    if (hit) return hit;
+    const res = await fetch(request);
+    if (res.ok && new URL(request.url).pathname.includes("/stores/")) e.waitUntil(cache.put(request, res.clone())); // 店名の表は、読んだ区画だけ取っておく。次の版で消える
+    return res;
   })());
 });
