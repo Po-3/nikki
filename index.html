@@ -486,6 +486,14 @@
   <button class="icon" type="button" aria-label="閉じる" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </dialog>
 
+<dialog id="spent-sheet" aria-labelledby="spent-name">
+  <h2 id="spent-name" tabindex="-1" autofocus></h2>
+  <p id="spent-sum"></p>
+  <div id="spent-genres" role="group" aria-label="ジャンル"></div>
+  <button id="spent-out" type="button"></button>
+  <div class="row"><span class="spacer"></span><button class="text" type="button" data-close>やめる</button></div>
+</dialog>
+
 <dialog id="photo-menu" aria-label="写真の操作">
   <div id="photo-menu-image" tabindex="-1" autofocus></div>
   <div class="menu">

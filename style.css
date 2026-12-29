@@ -1011,6 +1011,29 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 #copying-text > .copied { display: flex; align-items: center; gap: 10px; margin: 8px 0; text-indent: 0; padding: 0; font-size: 13px; color: var(--gold-ink); white-space: nowrap; }
 #copying-text > .copied::before, #copying-text > .copied::after { content: ""; flex: 1; border-top: 2px solid var(--sun); }
 
+/* その日の出費。文の大きさの設定に合わせて、いっしょに大きくなる */
+.money { margin-top: 26px; padding-top: 14px; border-top: 2px solid var(--line); font-size: .88em; line-height: 1.45; }
+.money :is(h3, h4) { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.money h3 { flex-wrap: wrap; font-size: 1.13em; font-weight: 700; }
+.money h3 span { white-space: nowrap; }
+.money h3 b { font-size: 1.3em; }
+.money h4 { margin-top: 14px; padding: 6px 12px; border-radius: 10px; background: var(--soft); font-size: .94em; font-weight: 700; color: var(--gold-ink); }
+.money h4.left { background: none; padding-left: 4px; color: var(--sub); }
+.money b { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#copying-text .money .spent { display: grid; grid-template-columns: 3em 1fr auto; gap: 8px; align-items: baseline; width: 100%; min-height: 44px; padding: 10px 12px 10px 4px; border-radius: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; color: var(--ink); }
+#copying-text .money .spent:active { background: var(--fill); }
+#copying-text .money small { min-width: 0; margin: 0; font-size: .82em; }
+.money .spent b { font-weight: 500; }
+.money i { display: block; font-style: normal; font-size: .82em; color: var(--sub); }
+.money .left ~ .spent :is(span, b) { color: var(--sub); }
+.money > p { margin: 12px 4px 0; font-size: .82em; color: var(--sub); }
+#spent-name { outline: none; margin: 4px 4px 2px; font-size: 18px; overflow-wrap: anywhere; }
+#spent-sum { margin: 0 4px 14px; color: var(--sub); font-variant-numeric: tabular-nums; }
+#spent-genres { display: flex; flex-wrap: wrap; gap: 8px; }
+#spent-genres button { min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--fill); font-size: 15px; }
+#spent-genres [aria-pressed=true] { background: var(--sun); color: var(--sun-ink); font-weight: 700; }
+#spent-out { width: 100%; min-height: 50px; margin: 16px 0 6px; border: solid var(--line); border-width: 1px 0; font-size: 15px; }
+
 /* スポットの絞り込み */
 #spot-kinds { padding-bottom: 0; gap: 6px; }
 #spot-kinds button { padding: 0 14px; }

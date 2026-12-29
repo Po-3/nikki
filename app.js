@@ -1,5 +1,6 @@
 import * as db from "./db.js";
 import { hasSynced, fetchFull } from "./sync.js";
+import { readMoney, GENRES } from "./money.js";
 import { startSyncUi, renderSync } from "./syncui.js";
 import { state as syncState, unsent as findUnsent } from "./sync.js";
 import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
@@ -2878,7 +2879,7 @@ function markCopied(id) {
 function showCopied() {
   const box = $("copying-text"), id = copiedDays()[copyDay];
   box.querySelector(".copied")?.remove();
-  const rows = [...box.children], at = rows.findIndex((row) => row.dataset.id === id), rest = rows.length - at - 1;
+  const rows = [...box.querySelectorAll(":scope > [data-id]")], at = rows.findIndex((row) => row.dataset.id === id), rest = rows.length - at - 1;
   rows.forEach((row, i) => row.classList.toggle("done", i <= at));
   rows[at]?.after(el("p", "copied", rest ? `ここまで写した・あと${rest}件` : "この日は、全部写しました"));
 }
@@ -2934,11 +2935,85 @@ function renderCopying() {
     }
     row.dataset.id = e.id;
     return row;
-  }));
+  }), ...spentPart(list));
   $("copying-prev").disabled = !copyBeside(-1);
   $("copying-next").disabled = !copyBeside(1);
   showCopied();
 }
+/* ---------- その日の出費（家計簿へ書き写すため） ---------- */
+
+const yenText = (n) => `${n.toLocaleString("ja-JP")}円`;
+/** その日の出費。自分で直した分（e.spent）を当て、前に直したのと同じ名前なら、ジャンルも同じにする */
+function spentOf(list) {
+  const known = new Map(entries.filter((e) => e.spent).sort((a, b) => a.updatedAt - b.updatedAt).flatMap((e) => e.spent.filter((s) => s.genre).map((s) => [s.name, s.genre])));
+  const byId = new Map(list.map((e) => [e.id, e]));
+  return readMoney(list.map((e) => ({ id: e.id, time: timeOf(e), text: e.text }))).map((r) => {
+    const mine = byId.get(r.id).spent?.find((s) => s.at === r.at);
+    return { ...r, genre: mine?.genre ?? known.get(r.name) ?? r.genre, out: mine?.out ?? !!r.doubt, why: mine?.out ? "自分で外しました" : r.doubt };
+  });
+}
+function spentPart(list) {
+  const rows = spentOf(list);
+  if (!rows.length) return [];
+  const sum = (of) => yenText(of.reduce((a, r) => a + r.yen, 0));
+  const heading = (tag, name, of) => { const h = el(tag); h.append(el("span", "", name), el("b", "", sum(of))); return h; };
+  const line = (r, more) => {
+    const b = button("spent", "", () => askSpent(r)), name = el("span", "", r.name);
+    if (more) name.append(el("i", "", more));
+    b.append(el("small", "", r.time), name, el("b", "", yenText(r.yen)));
+    return b;
+  };
+  const counted = rows.filter((r) => !r.out), left = rows.filter((r) => r.out);
+  const box = el("section", "money");
+  box.append(heading("h3", "この日の出費", counted));
+  for (const g of GENRES) {
+    const of = counted.filter((r) => r.genre === g);
+    if (of.length) box.append(heading("h4", g, of), ...of.map((r, i) => line(r, r.shop !== of[i - 1]?.shop ? r.shop : ""))); // 同じ店が続くときは、店の名前は1回だけ
+  }
+  if (left.length) {
+    box.append(el("h4", "left", "合計に入れていないもの"), ...left.map((r) => line(r, r.why)));
+  }
+  box.append(el("p", "", "押すと、ジャンルや、合計に入れるかを直せます"));
+  return [box];
+}
+let asked = null; // 直そうとしている出費
+function askSpent(r) {
+  asked = r;
+  $("spent-name").textContent = r.name;
+  $("spent-sum").textContent = `${r.time}\u3000${yenText(r.yen)}`;
+  $("spent-genres").replaceChildren(...GENRES.map((g) => {
+    const b = button("", "", () => setSpent({ genre: g, out: false }, `「${g}」にしました`));
+    b.textContent = g;
+    b.setAttribute("aria-pressed", String(!r.out && g === r.genre));
+    return b;
+  }));
+  $("spent-out").textContent = r.out ? "この日の合計に入れる" : "この日の合計から外す";
+  $("spent-sheet").showModal();
+}
+$("spent-out").addEventListener("click", () => setSpent({ out: !asked.out }, asked.out ? "合計に入れました" : "合計から外しました"));
+$("spent-sheet").addEventListener("click", (e) => {
+  if (e.target === $("spent-sheet") && e.clientY < e.target.getBoundingClientRect().top) e.target.close();
+});
+/** 直した内容を、その日記に残す（文は変えない）。金額と順番で見分けるので、文のほかの所を書き直しても残る */
+async function setSpent(change, message) {
+  const { id, at, name } = asked;
+  $("spent-sheet").close();
+  const put = async (next) => {
+    const { spent: was, ...rest } = entries.find((e) => e.id === id) ?? {};
+    if (!rest.id) { toast("この日記は、もうありません。"); return null; }
+    const list = next(was ?? []), after = { ...rest, ...(list.length && { spent: list }), updatedAt: stamp(rest) };
+    if (!(await attempt(() => db.put("entries", after)))) return null;
+    entries = merge(entries, [after]);
+    refresh();
+    return was ?? [];
+  };
+  const others = (list) => list.filter((s) => s.at !== at);
+  const before = await put((was) => [...others(was), { ...was.find((s) => s.at === at), at, name, ...change }]);
+  if (before) toast(message, "元に戻す", () => put((now) => [...others(now), ...before.filter((s) => s.at === at)]));
+}
+const cleanSpent = (list) => (Array.isArray(list) ? list.filter((s) => s && /^\d+:\d+$/.test(s.at) && typeof s.name === "string")
+  .map(({ at, name, genre, out }) => ({ at, name, ...(GENRES.includes(genre) && { genre }), ...(typeof out === "boolean" && { out }) })) : []);
+
 function openCopying(day) {
   if (copyDay !== day) copyTop = 0;
   copyDay = day;
@@ -3923,7 +3998,7 @@ async function importBackup(file) {
     if (data.app !== "nikki" || !data.entries.every(isEntry) || !data.trips.every(isTrip) || !data.spots.every(isSpot)) throw new Error("not a nikki backup");
     look = data.look;
     newEntries = newerThan(entries, data.entries)
-      .map(({ id, date, time, timeSet, text, photos, star, tour, fixes, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), ...((tour === "no" || isDateKey(tour)) && { tour }), createdAt, updatedAt }, cleanFixes(fixes)));
+      .map(({ id, date, time, timeSet, text, photos, star, tour, fixes, spent, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), ...((tour === "no" || isDateKey(tour)) && { tour }), ...(cleanSpent(spent).length && { spent: cleanSpent(spent) }), createdAt, updatedAt }, cleanFixes(fixes)));
     newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)
