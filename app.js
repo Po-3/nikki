@@ -1,6 +1,7 @@
 import * as db from "./db.js";
 import { hasSynced, fetchFull } from "./sync.js";
 import { readMoney, GENRES } from "./money.js";
+import { readPoop, readAmount, sayDay, AMOUNTS, POOP } from "./poop.js";
 import { startSyncUi, renderSync } from "./syncui.js";
 import { state as syncState, unsent as findUnsent } from "./sync.js";
 import { groupByTaken, minutesOf, NEAR, isTaken, addPhoto, ownCover, thumbImage, sweep, arrived, imageType, markSeen } from "./photos.js";
@@ -318,7 +319,7 @@ function pastCard(big) {
   const [title, day] = found;
   const list = entries.filter((e) => e.date === day).sort(inOrder);
   const photo = faceOf(day);
-  const main = list.find((e) => e.photos.includes(photo) && e.text) ?? list.find((e) => e.text);
+  const main = list.find((e) => e.photos.includes(photo) && e.text) ?? list.find((e) => e.text && !e.text.includes(POOP)) ?? list.find((e) => e.text);
   const card = button("past-card" + (big ? " big" : ""), "", () => select(day));
   const about = el("div");
   about.append(el("small", "", `${title}・${big ? formatDate(day) : `日記${list.length}件`}`), el("p", "", main ? brief(main.text) : `写真${photoCount(list)}枚`));
@@ -848,6 +849,7 @@ function renderWhen(fold = false) {
   $("draft-more").replaceChildren(...(folded ? [draftStar ? el("i", "", "★") : "", when.picked ? el("small", "", draftPlace().time) : "", text.replace(/\s+/g, " ").slice(0, 80)] : []));
   $("draft-more").setAttribute("aria-label", `書きかけの続きを書く${draftStar ? "（お気に入り）" : ""}`);
   showWay();
+  showAmounts();
   if (!when) return;
   const { date, time } = draftPlace();
   $("draft-date").textContent = date === selected ? "" : formatDate(date);
@@ -1061,13 +1063,44 @@ $("draft").addEventListener("keydown", (e) => {
 
 const draftGuard = guard($("draft"), $("draft-rescue"), DRAFT_LOST_KEY);
 
-keepKeyboard($("send"), $("add-photo"), $("add-place"), $("draft-star"));
+keepKeyboard($("send"), $("add-photo"), $("add-place"), $("draft-star"), $("add-poop"));
 // 書く欄のまわりのすき間や、まだ押せない「↑」を押しても、キーボードを閉じない
 for (const type of ["touchend", "mousedown"]) $("composer").addEventListener(type, (e) => {
   if (usingDraft() && e.cancelable && !e.target.closest("button, input, textarea, label")) e.preventDefault();
 }, { passive: false });
 $("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keepDraft(); });
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
+// 書いている所に💩を入れ、キーボードは閉じずに、続きを書けるようにする
+let composing = false; // かな漢字の変換中か
+$("draft").addEventListener("compositionstart", () => { composing = true; });
+$("draft").addEventListener("compositionend", () => { composing = false; });
+const putPoop = () => putWords(POOP);
+function putWords(words) {
+  const t = $("draft");
+  t.setRangeText(words, t.selectionStart, t.selectionEnd, "end");
+  const at = t.selectionEnd;
+  t.dispatchEvent(new Event("input", { bubbles: true }));
+  enterDraft(at);
+}
+$("add-poop").addEventListener("click", () => {
+  if (!composing) return putPoop();
+  // 変換中のまま文を書き替えると、iPhone ではキーボードの控えとずれて、続きの文字が消える。いったん離れて確定させ、すぐ戻る（同じ瞬間に戻ると確定しない）
+  $("draft").blur();
+  setTimeout(putPoop, 40);
+});
+
+/** 💩を入れた直後だけ、量の候補を出す。選ばずに、そのまま書き続けてもよい */
+$("draft-amount").append(...[1, 2, 3, 0].map((a) => {
+  const words = a ? AMOUNTS[a] : "出なかった", b = button("", words, () => putWords(words));
+  if (a) b.append(poopMark(a));
+  b.append(words);
+  return b;
+}));
+keepKeyboard(...$("draft-amount").children);
+function showAmounts() {
+  const t = $("draft"), at = t.selectionEnd;
+  $("draft-amount").hidden = !when || folded || !t.value.slice(0, at).endsWith(POOP) || !!t.value.slice(at).trim();
+}
 
 /* 近くの場所の名前を、書いている所に入れる。一覧は書く欄の上に出し、キーボードは閉じない */
 const NEARBY_TROUBLE = {
@@ -2839,7 +2872,8 @@ for (const which of TABS) {
 
 /* ---------- 同じ日を、年ごとに ---------- */
 
-const textsOf = (list) => list.map((e) => brief(e.text)).filter(Boolean);
+/** その日の文。💩の記録は、その日の見出しにならないように、うしろへ回す */
+const textsOf = (list) => [...list.filter((e) => !e.text.includes(POOP)), ...list.filter((e) => e.text.includes(POOP))].map((e) => brief(e.text)).filter(Boolean);
 
 /** 「今日と同じ日」。何年分かあるときは、年ごとの札を横に並べる */
 const monthDay = (key) => dayText(key).replace(/\(.*/, ""); // 「12月27日」
@@ -2976,7 +3010,7 @@ function renderCopying() {
     }
     row.dataset.id = e.id;
     return row;
-  }), ...spentPart(list));
+  }), ...spentPart(list), ...poopPart(list));
   $("copying-prev").disabled = !copyBeside(-1);
   $("copying-next").disabled = !copyBeside(1);
   showCopied();
@@ -3055,8 +3089,197 @@ async function setSpent(change, message) {
 const cleanSpent = (list) => (Array.isArray(list) ? list.filter((s) => s && /^\d+:\d+$/.test(s.at) && typeof s.name === "string")
   .map(({ at, name, genre, out }) => ({ at, name, ...(GENRES.includes(genre) && { genre }), ...(typeof out === "boolean" && { out }) })) : []);
 
+/* ---------- 💩の回数 ---------- */
+
+const POOP_SPANS = { day: "日", week: "週", month: "月", year: "年" };
+let poopSpan = "day";
+/** その日記を1回と数えるか。自分で決めた分（e.poop）を先に見る。💩がなければ undefined */
+const isPoop = (e) => { const said = readPoop(e.text); return said === undefined ? said : e.poop ?? said; };
+function poopDays(span, day) {
+  const d = fromKey(day), y = d.getFullYear(), m = d.getMonth();
+  if (span === "week") return [weekStart(day), addDays(weekStart(day), 6)];
+  if (span === "month") return [toKey(new Date(y, m, 1)), toKey(new Date(y, m + 1, 0))];
+  return span === "year" ? [`${y}-01-01`, `${y}-12-31`] : [day, day];
+}
+function poopPart(list) {
+  const all = entries.filter((e) => e.text.includes(POOP)); // 💩を一度も使っていなければ、出さない
+  if (!all.length) return [];
+  const box = el("section", "poop");
+  drawPoop(box, list, all.filter(isPoop));
+  return [box];
+}
+let renderPoop = () => {};
+function drawPoop(box, list, all) {
+  renderPoop = () => { drawPoop(box, list, all); showPoop(); };
+  const within = (span) => { const [from, to] = poopDays(span, copyDay); return all.filter((e) => e.date >= from && e.date <= to); };
+  const tabs = el("div", "spans");
+  for (const [span, name] of Object.entries(POOP_SPANS)) {
+    const n = within(span).length;
+    const b = button("", `${name} ${n}回`, () => {
+      poopSpan = span;
+      renderPoop();
+      box.querySelector("[aria-pressed=true]").focus({ preventScroll: true });
+    });
+    const sum = el("b", "", n);
+    sum.append(el("i", "", "回"));
+    b.append(el("span", "", name), sum);
+    b.setAttribute("aria-pressed", String(span === poopSpan));
+    tabs.append(b);
+  }
+  const of = within(poopSpan), [from, to] = poopDays(poopSpan, copyDay);
+  const shape = { day: () => poopRows(list), week: () => poopWeek(of, from), month: () => poopMonth(of, from, to), year: () => poopYear(of) }[poopSpan]();
+  box.replaceChildren(el("h3", "", `${POOP}の回数`), tabs, ...shape,
+    el("p", "", `${POOP}の入った日記を、1件で1回と数えます。「出なかった」などは数えません。${POOP}は、数えるときだけ使ってください`));
+}
+/** 回数の所を、できるだけ全部見せる */
+function showPoop() {
+  const text = $("copying-text"), box = text.querySelector(".poop");
+  if (box) text.scrollTop = box.offsetTop - text.offsetTop; // 画面より短ければ、いちばん下で止まる
+}
+/** 量で大きさを変えた💩 */
+function poopMark(amount) {
+  const m = el("span", `mark-${amount ?? "none"}`, POOP);
+  m.setAttribute("aria-hidden", "true");
+  return m;
+}
+/** 期間ぜんぶの量の内訳 */
+function poopAmounts(of) {
+  const by = [3, 2, 1, undefined].map((a) => [a, of.filter((e) => readAmount(e.text) === a).length]).filter(([, n]) => n);
+  if (!by.some(([a]) => a)) return [];
+  const bar = el("div", "amount-bar"), names = el("div", "amount-names");
+  for (const [a, n] of by) {
+    const part = el("i", `amount-${a ?? "none"}`), name = el("span", "", a ? AMOUNTS[a] : "量なし");
+    part.style.flexGrow = n;
+    name.prepend(el("i", `amount-${a ?? "none"}`));
+    name.append(el("b", "", n));
+    bar.append(part);
+    names.append(name);
+  }
+  return [el("h4", "", "量"), bar, names];
+}
+/** その日の分。数え方が違っていたら、その場で直せる */
+function poopRows(list) {
+  const mine = list.filter((e) => e.text.includes(POOP)), left = mine.filter((e) => !isPoop(e)), counted = mine.filter(isPoop);
+  const row = (e) => {
+    const r = el("div", "one"), on = isPoop(e);
+    r.append(el("small", "", timeOf(e)), el("span", "", brief(e.text).trim().replace(/\s*\n\s*/g, "\u3000")));
+    const b = button("", `${timeOf(e)} を${on ? "数えない" : "数える"}`, () => setPoop(e.id, !on));
+    b.textContent = on ? "数えない" : "数える";
+    r.append(b);
+    return r;
+  };
+  return [...counted.map(row), ...(left.length ? [el("h4", "", "数えていないもの"), ...left.map(row)] : [])];
+}
+const clockAt = (e) => { const [h, m] = timeOf(e).split(":").map(Number); return (h * 60 + m) / 14.4; }; // 0時から24時までの、何%の所か
+/** 日を押したら、その日を開く */
+function poopDay(day, n) {
+  const b = button("", `${dayText(day)} ${n}回`, () => {
+    copyDay = day;
+    poopSpan = "day";
+    renderCopying();
+    showPoop();
+  });
+  b.disabled = !n;
+  b.classList.toggle("on", day === copyDay);
+  return b;
+}
+function poopWeek(of, from) {
+  const grid = el("div", "week-clock"), hours = el("div", "hours");
+  for (const h of [0, 6, 12, 18, 24]) { const s = el("span", "", `${h}時`); s.style.top = `${h / 0.24}%`; hours.append(s); }
+  grid.append(hours);
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(from, i), mine = of.filter((e) => e.date === day), b = poopDay(day, mine.length), clock = el("span", "clock");
+    for (const e of mine) { const s = poopMark(readAmount(e.text)); s.style.top = `${clockAt(e)}%`; clock.append(s); }
+    b.append(el("span", "name", WEEKDAYS[i]), el("span", "date", fromKey(day).getDate()), clock, el("b", "", day > todayKey() ? "" : mine.length));
+    grid.append(b);
+  }
+  return [el("h5", "", `${dayText(from)}〜${dayText(addDays(from, 6))}`), grid, ...poopAmounts(of)];
+}
+let poopListed = false; // 月を、一覧で見ているか
+function poopMonth(of, from, to) {
+  const shape = el("div", "shapes");
+  for (const [listed, name] of [[false, "カレンダー"], [true, "一覧"]]) {
+    const b = button("", name, () => { poopListed = listed; renderPoop(); });
+    b.textContent = name;
+    b.setAttribute("aria-pressed", String(listed === poopListed));
+    shape.append(b);
+  }
+  const byDay = Map.groupBy(of.toSorted(inOrder), (e) => e.date), days = [];
+  for (let day = from; day <= to; day = addDays(day, 1)) days.push([day, (byDay.get(day) ?? []).map((e) => readAmount(e.text))]);
+  const head = el("div", "month-head");
+  head.append(el("h5", "", `${fromKey(from).getFullYear()}年${fromKey(from).getMonth() + 1}月`), shape);
+  const none = new Set(entries.filter((e) => e.text.includes(POOP) && !isPoop(e)).map((e) => e.date)); // 「出なかった」と書いた日
+  return [head, poopListed ? poopDayList(days, none) : poopCalendar(days, none), ...poopAmounts(of), ...poopHours(of)];
+}
+/** 回数は💩の数、量は💩の大きさで見せる */
+function poopCalendar(days, none) {
+  const grid = el("div", "month-count");
+  grid.append(...WEEKDAYS.map((w) => el("span", "", w)), ...Array.from({ length: fromKey(days[0][0]).getDay() }, () => el("span")));
+  for (const [day, amounts] of days) {
+    const b = poopDay(day, amounts.length), marks = el("span", "marks");
+    if (amounts.length) b.setAttribute("aria-label", `${dayText(day)} ${sayDay(amounts)}`);
+    if (!amounts.length && none.has(day)) marks.append("0");
+    marks.append(...amounts.slice(0, 4).map(poopMark), ...(amounts.length > 4 ? [el("small", "", `+${amounts.length - 4}`)] : []));
+    b.append(el("span", "", fromKey(day).getDate()), marks);
+    grid.append(b);
+  }
+  return grid;
+}
+function poopDayList(days, none) {
+  const list = el("div", "day-list");
+  for (const [day, amounts] of days.filter(([d]) => d <= todayKey()).reverse()) {
+    const b = poopDay(day, amounts.length), marks = el("span", "marks"), said = amounts.length ? sayDay(amounts) : none.has(day) ? "出なかった" : "記録なし";
+    marks.append(...amounts.map(poopMark));
+    b.setAttribute("aria-label", `${dayText(day)} ${said}`);
+    b.append(el("span", "day-name", `${fromKey(day).getDate()}日(${WEEKDAYS[fromKey(day).getDay()]})`), marks, el("span", "said", said));
+    list.append(b);
+  }
+  return list;
+}
+function poopYear(of) {
+  const months = Array.from({ length: 12 }, (_, i) => of.filter((e) => Number(e.date.slice(5, 7)) === i + 1)), top = Math.max(1, ...months.map((m) => m.length));
+  const bars = el("div", "bars");
+  months.forEach((mine, i) => {
+    const one = el("div"), bar = el("div", "stack");
+    bar.style.height = `${(mine.length / top) * 130}px`;
+    for (const a of [undefined, 1, 2, 3]) {
+      const part = el("i", `amount-${a ?? "none"}`);
+      part.style.flexGrow = mine.filter((e) => readAmount(e.text) === a).length;
+      bar.append(part);
+    }
+    one.append(el("b", "", mine.length), bar, el("span", "", `${i + 1}`));
+    bars.append(one);
+  });
+  return [el("h5", "", `${copyDay.slice(0, 4)}年`), bars, ...poopAmounts(of), ...poopHours(of)];
+}
+/** 何時台に多いか */
+function poopHours(of) {
+  if (!of.length) return [];
+  const by = Array(24).fill(0);
+  of.forEach((e) => { by[Number(timeOf(e).slice(0, 2))]++; });
+  const most = Math.max(...by), head = el("h4", "", "何時に多いか"), bars = el("div", "by-hour"), foot = el("div", "hour-foot");
+  head.append(el("span", "", `${by.indexOf(most)}時台がいちばん多い`));
+  bars.append(...by.map((n) => { const i = el("i", n === most ? "most" : ""); i.style.height = `${(n / most) * 100}%`; return i; }));
+  for (const h of [0, 6, 12, 18, 24]) { const s = el("span", "", `${h}時`); s.style.left = `${h / 0.24}%`; foot.append(s); }
+  return [head, bars, foot];
+}
+/** 数えるかどうかを、その日記に残す（文は変えない）。文から決めたとおりに戻したら、印は外す */
+async function setPoop(id, on) {
+  const put = async (value) => {
+    const { poop: was, ...rest } = entries.find((e) => e.id === id) ?? {};
+    if (!rest.id) return toast("この日記は、もうありません。");
+    const after = { ...rest, ...(value !== readPoop(rest.text) && { poop: value }), updatedAt: stamp(rest) };
+    if (!(await attempt(() => db.put("entries", after)))) return false;
+    entries = merge(entries, [after]);
+    refresh();
+    return true;
+  };
+  if (await put(on)) toast(on ? "数えるようにしました" : "数えないようにしました", "元に戻す", () => put(!on));
+}
+
 function openCopying(day) {
   if (copyDay !== day) copyTop = 0;
+  poopSpan = "day";
   copyDay = day;
   renderCopying();
   $("copying").showModal();
@@ -4040,7 +4263,7 @@ async function importBackup(file) {
     if (data.app !== "nikki" || !data.entries.every(isEntry) || !data.trips.every(isTrip) || !data.spots.every(isSpot)) throw new Error("not a nikki backup");
     look = data.look;
     newEntries = newerThan(entries, data.entries)
-      .map(({ id, date, time, timeSet, text, photos, star, tour, fixes, spent, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), ...((tour === "no" || isDateKey(tour)) && { tour }), ...(cleanSpent(spent).length && { spent: cleanSpent(spent) }), createdAt, updatedAt }, cleanFixes(fixes)));
+      .map(({ id, date, time, timeSet, text, photos, star, tour, fixes, spent, poop, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), ...((tour === "no" || isDateKey(tour)) && { tour }), ...(cleanSpent(spent).length && { spent: cleanSpent(spent) }), ...(typeof poop === "boolean" && { poop }), createdAt, updatedAt }, cleanFixes(fixes)));
     newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, coverPhoto, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), ...(isPhoto(coverPhoto) && coverPhoto.id === cover && { coverPhoto: { id: cover, w: coverPhoto.w, h: coverPhoto.h } }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)

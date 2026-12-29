@@ -518,3 +518,6 @@
 /* 今日の数字に色を付ける着せ替えでも、写真の上では白くする */
 :root[data-skin] .month-view .day.face.today:not(.on) b { color: #fff; }
 :root[data-skin] .month-list #timeline { padding-top: 14px; }
+
+/* 💩の量の「量なし」。地の色が茶色の仲間だと、ほかの段と見分けにくいので、しま模様にする */
+:root:is([data-skin=memo], [data-skin=mixi]) .poop .amount-none { background: repeating-linear-gradient(45deg, var(--rail-dot) 0 1.5px, transparent 1.5px 5px); }

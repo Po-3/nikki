@@ -23,6 +23,7 @@ const ASSETS = [
   "./branches.js",
   "./placekinds.js",
   "./money.js",
+  "./poop.js",
   "./links.js",
   "./areas.js",
   "./sync.js",

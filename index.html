@@ -68,6 +68,7 @@
     <div id="draft-rescue" class="rescue" role="status" hidden><span></span><button type="button">元に戻す</button><button class="icon" type="button" aria-label="戻さずに閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="draft-typos" role="status" hidden></div>
     <div id="draft-spots" class="suggest" hidden></div>
+    <div id="draft-amount" class="suggest" role="group" aria-label="💩の量" hidden></div>
     <div id="draft-nearby" role="group" aria-label="近くの場所" hidden></div>
     <div id="draft-photos" class="tray" hidden></div>
     <textarea id="draft" rows="1" aria-label="日記を書く"></textarea>
@@ -78,6 +79,7 @@
       <label><span id="draft-date"></span><input id="draft-time" type="text" inputmode="numeric" enterkeyhint="done" maxlength="5" autocomplete="off" aria-label="記録する時刻"><span class="ni">に記録</span><svg viewBox="0 0 24 24"><path d="M4.500 19.500l1-4.200L16.200 4.600l3.200 3.200L8.700 18.500zM14 6.800l3.200 3.200"/></svg></label>
       <button id="when-now" type="button" aria-label="いまの時刻にする">いま</button>
     </div>
+    <button id="add-poop" class="icon" type="button" aria-label="うんちの絵文字を入れる"><span aria-hidden="true">💩</span></button>
     <button id="add-photo" class="icon" type="button" aria-label="写真を付ける"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.8" r="1.6"/><path d="M3.5 17l5-4.5 3.5 3 4-4.5 5 5"/></svg></button>
     <span class="spacer"></span>
     <button id="draft-hide" class="icon hide-kb" type="button" aria-label="キーボードを閉じる"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="11.5" rx="2"/><path d="M7 7.5h.01M12 7.5h.01M17 7.5h.01M8.5 11.500h7M9 18.500l3 3 3-3"/></svg></button>

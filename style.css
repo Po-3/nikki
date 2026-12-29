@@ -566,7 +566,7 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #composer .quick { order: 3; }
 .quick { flex: none; display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 50px; height: 48px; padding: 0 2px; border-radius: 12px; font-size: 11px; line-height: 1.2; color: var(--sub); }
 .quick svg { width: 25px; height: 25px; color: var(--ink); }
-#composer:not(.writing) :is(#send, #draft-hide, #draft-star, #add-place) { display: none; }
+#composer:not(.writing) :is(#send, #draft-hide, #draft-star, #add-place, #add-poop) { display: none; }
 #composer.writing .quick { display: none; }
 #composer.writing { padding: 10px 10px calc(8px + env(safe-area-inset-bottom)); row-gap: 8px; }
 .kb #composer.writing { padding-bottom: 8px; }
@@ -583,6 +583,7 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #composer #draft-star { order: 1; align-self: flex-start; margin: 2px 3px 0 -52px; z-index: 1; }
 #composer.writing > .spacer { display: block; order: 3; }
 .writing #draft-when { order: 2; flex: none; gap: 6px; padding: 0; }
+#composer #add-poop { order: 4; width: 40px; margin: 0 -4px 0 0; font-size: 24px; line-height: 1; }
 #composer.writing #add-photo { order: 4; margin: 0; } /* 「いま」が出たり消えたりしても動かないように、右へ寄せる */
 /* 近くの場所も、道具の列には入りきらない（時刻のボタンが長くなると2段になる）ので、星の左に重ねる */
 #composer #add-place { order: 1; align-self: flex-start; margin: 2px 0 0 -92px; z-index: 1; }
@@ -603,6 +604,15 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
   #draft-when.two #when-now { padding: 0 9px; font-size: 13px; }
 }
 @media (min-width: 381px) and (max-width: 399px) { #draft-when.two :is(label, #when-now) { padding: 0 7px; } }
+/* 時刻のボタンが2つ並ぶ間は、ことばや鉛筆の印を外して、💩のボタンも1段に入れる */
+#draft-when:has(#when-now:not([hidden])) .ni { display: none; }
+@media (max-width: 380px) {
+  #draft-when:has(#when-now:not([hidden])) label svg { display: none; }
+  #composer.writing .two ~ :is(#add-photo, #draft-hide) { width: 40px; }
+  #composer.writing .two ~ #send { width: 46px; }
+  #composer.writing .two ~ #add-poop { width: 36px; }
+  #draft-when.two :is(label, #when-now) { padding: 0 6px; }
+}
 @media (pointer: coarse) { #composer:has(#draft:focus) #draft-hide { display: grid; } }
 
 /* ちょっとした選ぶ所 */
@@ -1030,6 +1040,82 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 .money i { display: block; font-style: normal; font-size: .82em; color: var(--sub); }
 .money .left ~ .spent :is(span, b) { color: var(--sub); }
 .money > p { margin: 12px 4px 0; font-size: .82em; color: var(--sub); }
+/* 💩の回数。出費と同じく、文の大きさの設定に合わせて大きくなる（表の中だけは決まった大きさ） */
+.poop { margin-top: 26px; padding-top: 14px; border-top: 2px solid var(--line); font-size: .88em; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.poop h3 { font-size: 1.13em; font-weight: 700; }
+.poop h4 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 16px; font-size: .94em; font-weight: 700; }
+.poop h4 span { font-weight: 400; }
+.poop h5 { margin: 14px 0 8px; font-size: .88em; font-weight: 400; color: var(--sub); }
+.poop i { font-style: normal; }
+.poop > p { margin-top: 14px; font-size: .82em; color: var(--sub); }
+#copying-text .poop button { border-radius: 9px; background: none; color: var(--ink); }
+.poop .spans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 8px; padding: 3px; border-radius: 12px; background: var(--fill); }
+#copying-text .poop .spans button { min-height: 56px; padding: 4px 0; }
+#copying-text .poop :is(.spans, .shapes) [aria-pressed=true] { background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+:root[data-theme=dark] #copying-text .poop :is(.spans, .shapes) [aria-pressed=true] { background: color-mix(in srgb, var(--fill), #fff 16%); }
+.poop .spans span { display: block; font-size: 13px; line-height: 1.3; color: var(--sub); }
+.poop .spans b { font-size: 1.4em; line-height: 1.3; white-space: nowrap; }
+.poop .spans i { margin-left: 2px; font-size: 13px; font-weight: 400; }
+.poop .one { display: grid; grid-template-columns: 3em minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 52px; padding: 4px 0 4px 4px; border-bottom: 1px solid var(--line); }
+#copying-text .poop .one small { min-width: 0; margin: 0; font-size: .82em; text-align: left; }
+#copying-text .poop .one button { min-height: 44px; padding: 0 4px 0 12px; font-size: 14px; color: var(--sub); white-space: nowrap; }
+.poop h4 ~ .one > span { color: var(--sub); }
+.poop .week-clock { display: grid; grid-template-columns: 30px repeat(7, minmax(0, 1fr)); gap: 3px; font-size: 12px; line-height: 16px; }
+.poop .week-clock .hours { position: relative; height: 230px; margin-top: 40px; color: var(--sub); }
+.poop .hours span { position: absolute; left: 0; translate: 0 -50%; white-space: nowrap; }
+#copying-text .poop .week-clock button { padding: 5px 0 0; background: color-mix(in srgb, var(--fill), var(--card) 45%); }
+#copying-text .poop .week-clock .on { background: var(--soft); }
+.poop .week-clock .name { display: block; color: var(--sub); }
+.poop .week-clock .date { display: block; height: 19px; font-size: 15px; }
+.poop .week-clock .clock { display: block; position: relative; height: 230px; background: repeating-linear-gradient(var(--rail) 0 1px, transparent 1px calc((100% - 1px) / 4)); }
+.poop .clock span { position: absolute; inset: auto 0; translate: 0 -50%; text-align: center; }
+.poop .week-clock b { display: block; height: 36px; font-size: 17px; line-height: 38px; }
+.poop .month-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 8px; }
+.poop .month-head h5 { margin: 0; }
+.poop .shapes { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: var(--fill); }
+#copying-text .poop .shapes button { min-height: 38px; padding: 0 14px; border-radius: 8px; font-size: 13px; }
+.poop .month-count { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; font-size: 12px; line-height: 16px; text-align: center; color: var(--sub); }
+#copying-text .poop .month-count button { display: flex; flex-direction: column; height: 58px; padding: 2px 0 0; background: color-mix(in srgb, var(--fill), var(--card) 45%); }
+#copying-text .poop .month-count .on { box-shadow: inset 0 0 0 2px var(--ring); }
+.poop .month-count button > span:first-child { flex: none; align-self: center; }
+.poop .marks { display: flex; flex: 1; flex-wrap: wrap; align-items: center; justify-content: center; align-content: center; line-height: 1; }
+.poop .month-count .marks { max-height: 38px; }
+.poop .marks small { min-width: 0 !important; margin: 0 !important; font-size: 10px !important; }
+/* 量は💩の大きさで見せる。どこでも同じ比 */
+.mark-1 { font-size: 11px; line-height: 1; }
+.mark-2, .mark-none { font-size: 17px; line-height: 1; }
+.mark-3 { font-size: 26px; line-height: 1; }
+.month-count .marks .mark-3 + .mark-3 { margin-left: -8px; }
+.month-count .marks .mark-3 ~ :is(.mark-1, .mark-2, .mark-none), .month-count .marks :is(.mark-2, .mark-none) + * { margin-left: -3px; }
+.month-count .marks:has(> :nth-child(3)) .mark-3 { font-size: 21px; }
+#draft-amount { align-items: center; gap: 6px; }
+#draft-amount button { display: flex; align-items: center; gap: 4px; padding: 0 9px; }
+@media (max-width: 380px) { #draft-amount { gap: 5px; padding-left: 2px; } #draft-amount button { padding: 0 6px; } #draft-amount .mark-3 { font-size: 20px; } }
+.poop .day-list { display: grid; }
+#copying-text .poop .day-list button { display: grid; grid-template-columns: 4.6em minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 46px; padding: 4px; border-radius: 0; border-bottom: 1px solid var(--line); text-align: left; }
+.poop .day-list .marks { justify-content: flex-start; gap: 2px; }
+.poop .day-list .day-name, .poop .day-list :disabled .said { color: var(--sub); }
+.poop .amount-bar { display: flex; gap: 2px; height: 14px; margin-top: 8px; border-radius: 7px; overflow: hidden; }
+.poop .amount-bar i { flex-basis: 0; }
+.poop .amount-names { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 8px; font-size: .88em; }
+.poop .amount-names i { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; }
+.poop .amount-names b { margin-left: 5px; }
+.poop .amount-3 { background: var(--ring); }
+.poop .amount-2 { background: color-mix(in srgb, var(--ring) 60%, var(--card)); }
+.poop .amount-1 { background: color-mix(in srgb, var(--ring) 30%, var(--card)); }
+.poop .amount-none { background: var(--rail); }
+.poop .bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; align-items: end; text-align: center; font-size: 13px; line-height: 20px; }
+.poop .stack { display: flex; flex-direction: column; border-radius: 5px 5px 0 0; overflow: hidden; }
+.poop .stack i { flex-basis: 0; }
+.poop .bars span { display: block; border-top: 1px solid var(--rail-dot); color: var(--sub); }
+.poop .by-hour { display: flex; align-items: flex-end; gap: 2px; height: 68px; margin-top: 4px; border-bottom: 1px solid var(--rail-dot); }
+.poop .by-hour i { flex: 1; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--ring) 45%, var(--card)); }
+.poop .by-hour .most { background: var(--ring); }
+.poop .hour-foot { position: relative; height: 20px; font-size: 12px; line-height: 20px; color: var(--sub); }
+.poop .hour-foot span { position: absolute; translate: -50% 0; white-space: nowrap; }
+.poop .hour-foot span:first-child { translate: 0 0; }
+.poop .hour-foot span:last-child { translate: -100% 0; }
+
 #spent-name { outline: none; margin: 4px 4px 2px; font-size: 18px; overflow-wrap: anywhere; }
 #spent-sum { margin: 0 4px 14px; color: var(--sub); font-variant-numeric: tabular-nums; }
 #spent-genres { display: flex; flex-wrap: wrap; gap: 8px; }
