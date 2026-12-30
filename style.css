@@ -364,7 +364,8 @@ dialog::backdrop { background: var(--scrim); }
 .menu-row small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--sub); }
 .menu-row small.alert { color: var(--danger); }
 .menu-row .go { width: 20px; height: 20px; }
-#sync-page .backup, #backup-page .backup, #storage-page .backup, #typo-page .backup { padding-top: 6px; }
+#sync-page .backup, #backup-page .backup, #storage-page .backup, #typo-page .backup, #memo-page .backup { padding-top: 6px; }
+#memo-text { display: block; width: 100%; margin: 4px 0 8px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--fill); font-size: 16px; line-height: 1.65; resize: none; field-sizing: content; min-height: 180px; max-height: 50dvh; }
 #month-title { line-height: 44px; }
 #month-grid button { min-height: 60px; border-radius: 12px; background: var(--fill); font-size: 16px; }
 #month-grid small { display: block; font-size: 12px; color: var(--sub); }
@@ -1393,7 +1394,9 @@ svg.mark { flex: none; width: 15px; height: 15px; fill: var(--ring); stroke: non
 #topic-form .row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 5px 0 12px; border: 2px solid var(--ring); border-radius: 13px; background: var(--card); }
 #topic-text { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; font-size: 17px; outline: none; }
 #topic-form [type=submit] { flex: none; min-height: 38px; padding: 0 14px; border-radius: 9px; background: var(--sun); color: var(--sun-ink); font-size: 14px; font-weight: 600; }
-#topic-from { margin: 10px 4px 0; font-size: 12.5px; color: var(--sub); }
+#topic-form .tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 4px 0; }
+#topic-remake { flex: none; margin-left: auto; min-height: 40px; padding: 0 14px; border-radius: 11px; background: var(--fill); font-size: 14px; }
+#topic-from { min-width: 0; font-size: 12.5px; color: var(--sub); }
 #topic-picks { display: grid; gap: 6px; max-height: 162px; margin-top: 6px; overflow-y: auto; overscroll-behavior: contain; }
 #topic-picks:empty { display: none; }
 #topic-picks button { min-height: 44px; padding: 6px 13px; border-radius: 12px; background: var(--fill); font-size: 15px; text-align: left; overflow-wrap: anywhere; }

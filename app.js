@@ -19,7 +19,7 @@ import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./a
 import { photoZoom, pullToClose, floatGrip, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
 import { shorten, weight } from "./topic.js";
-import { gist, gistOfDay } from "./gist.js";
+import { gist, gistOfDay, learnMemo } from "./gist.js";
 import { findTours, readTour } from "./tours.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
@@ -512,6 +512,7 @@ function topicCard(key) {
   return card;
 }
 
+let remade = null;  // 直す欄で AI にまとめ直してもらった { key, line }
 let tapMissed = ""; // 押してもまとめられなかった日。次に押したら、自分で書く欄を開く
 let topicDay = ""; // 書いている・直しているトピックの日。書いていなければ空
 function renderTopic() {
@@ -537,7 +538,9 @@ function editTopic(key) {
   box.setAttribute("aria-label", topicName(key));
   // その日の日記を1件ずつ1行に縮めて、トピックらしい順に並べる
   const picks = [...new Set(entries.filter((e) => e.date === key).sort(inOrder).map((e) => [shorten(e.text), weight(e.text)]).sort((a, b) => b[1] - a[1]).map(([line]) => line).filter(Boolean))];
-  $("topic-from").textContent = `${key === todayKey() ? "今日" : "この日"}の日記から選ぶ（日記を長押ししても入ります）`;
+  $("topic-remake").hidden = key >= todayKey() || !linesOf(key).length || !gistReady();
+  $("topic-remake").textContent = topicOf(key) ? "作り直す" : "AIでまとめる";
+  $("topic-from").textContent = `${key === todayKey() ? "今日" : "この日"}の日記から選ぶ${$("topic-remake").hidden ? "（日記を長押ししても入ります）" : ""}`;
   $("topic-from").hidden = !picks.length;
   $("topic-picks").replaceChildren(...picks.map((text) => {
     const b = button("", "", () => { box.value = text; box.focus(); box.setSelectionRange(text.length, text.length); });
@@ -556,11 +559,12 @@ function editTopic(key) {
 async function saveTopic(key, words, auto) {
   const text = words.replace(/\s+/g, " ").trim(), before = topics.find((t) => t.id === key);
   if (text === (before?.text ?? "")) return true;
-  const from = before?.auto ?? auto;
+  const from = remade?.key === key ? remade.line : before?.auto ?? auto;
   const next = { id: key, text, ...(from !== undefined && { auto: from }), ...(!text && key >= todayKey() && { later: true }), updatedAt: stamp(before) };
   if (!(await attempt(() => db.put("topics", next)))) return false;
   topics = merge(topics, [next]);
   refresh();
+  learnSoon();
   if (!text) toast("トピックを消しました", "元に戻す", async () => {
     const back = { ...before, updatedAt: stamp(topics.find((t) => t.id === key)) };
     if (!(await attempt(() => db.put("topics", back)))) return;
@@ -574,6 +578,8 @@ async function closeTopic(keep = true) {
   const key = topicDay;
   if (!key || (keep && !(await saveTopic(key, $("topic-text").value))) || topicDay !== key) return;
   topicDay = tapMissed = "";
+  remade = null;
+  remakeStop?.abort();
   $("topic-form").hidden = true;
   document.body.classList.remove("topic-on");
   renderTopic();
@@ -662,11 +668,12 @@ function daysToGather() {
 /** その日の日記の文。AI へ送る形で、書いた順 */
 const linesOf = (key) => entries.filter((e) => e.date === key && e.text.trim()).sort(inOrder).map((e) => brief(e.text));
 /** 好みを知るための例。直したもの・消したものと、自分で書いたもの。新しいものから */
-function topicSamples() {
-  const recent = topics.toSorted((a, b) => b.id.localeCompare(a.id));
+function topicSamples(key) {
+  const recent = topics.filter((t) => t.id !== key).sort((a, b) => b.id.localeCompare(a.id));
   return {
     fixed: recent.filter((t) => t.auto !== undefined && t.auto !== t.text && !t.later).slice(0, 12).map((t) => [t.auto, t.text]),
     own: recent.filter((t) => t.auto === undefined && t.text).slice(0, 5).map((t) => t.text),
+    memo: memoOf()?.memo ?? "",
   };
 }
 async function autoTopics() {
@@ -679,7 +686,7 @@ async function autoTopics() {
   const made = [];
   try {
     for (const key of days) {
-      const line = await gistOfDay(linesOf(key), topicSamples(), new AbortController().signal);
+      const line = await gistOfDay(linesOf(key), topicSamples(key), new AbortController().signal);
       const before = topics.find((t) => t.id === key);
       if (topicDay === key || (before && !before.later) || autoSetting() === "off") continue; // 待っている間に、自分で書いた・やめた
       // 時刻は、その日の始まりにする。ほかの端末で先に書いたものがあとから届いても、自動の分が負けるように
@@ -718,20 +725,22 @@ renderAuto();
 
 /* 上のトピックを押したとき。過去の日で空なら、その日の日記をまとめて入れる。入っていれば直す。今日の分は、日付が変わると自動で入るので、押したら自分で書く */
 const DAY_KEY = "nikki-day-gist"; // 1日分を送ってよいか（"1"／"off"）。「前の日のトピック」を使う端末では聞かない
+const maySend = () => isDateKey(autoSetting()) || setting(DAY_KEY, "") === "1";
+let askedBy = "";                 // 送ってよいか聞いたあと、続けてすること（"remake"）
 let tapStop = null;               // まとめている途中の、やめるための手がかり
 function tapTopic(key) {
   if (gathering === key && tapStop) { tapStop.abort(); return editTopic(key); } // 待たずに自分で書く
-  const t = topics.find((x) => x.id === key), agreed = isDateKey(autoSetting()) || setting(DAY_KEY, "") === "1";
+  const t = topics.find((x) => x.id === key), agreed = maySend();
   const settled = t && !t.later; // もう入っている・消した・ネタが無いと決まった日。同じものを入れ直さない
   if (key >= todayKey() || settled || tapMissed === key || gathering || !gistReady() || !linesOf(key).length || (!agreed && setting(DAY_KEY, "") === "off")) return editTopic(key);
-  if (agreed) gatherDay(key); else $("day-ask").showModal();
+  if (agreed) gatherDay(key); else { askedBy = ""; $("day-ask").showModal(); }
 }
 async function gatherDay(key) {
   const before = topicOf(key), stop = tapStop = new AbortController();
   gathering = key;
   renderTopic();
   let line = "", failed = false;
-  try { line = await gistOfDay(linesOf(key), topicSamples(), stop.signal); } catch (e) { failed = true; if (!stop.signal.aborted) console.error(e); }
+  try { line = await gistOfDay(linesOf(key), topicSamples(key), stop.signal); } catch (e) { failed = true; if (!stop.signal.aborted) console.error(e); }
   if (tapStop === stop) { tapStop = null; gathering = ""; }
   renderTopic();
   if (stop.signal.aborted) return;
@@ -743,8 +752,85 @@ async function gatherDay(key) {
   if (!(await saveTopic(key, line, line))) return;
   if (key !== selected) toast(`${dayText(key)}のトピックを入れました「${line}」`, "直す", () => editTopic(key));
 }
-$("day-yes").addEventListener("click", () => { keepSetting(DAY_KEY, "1"); $("day-ask").close(); tapTopic(selected); });
+$("day-yes").addEventListener("click", () => { keepSetting(DAY_KEY, "1"); $("day-ask").close(); if (askedBy !== "remake") return tapTopic(selected); editTopic(selected); remakeTopic(); });
 $("day-no").addEventListener("click", () => { keepSetting(DAY_KEY, "off"); $("day-ask").close(); editTopic(selected); });
+
+/* 直す欄の「作り直す」。まとめ直したものを欄に入れるだけで、残すのは「決める」を押したとき */
+let remakeStop = null;
+async function remakeTopic() {
+  if (remakeStop) return;
+  if (!maySend()) { askedBy = "remake"; $("day-ask").showModal(); return; }
+  const key = topicDay, box = $("topic-text"), b = $("topic-remake"), was = box.value, name = b.textContent, stop = remakeStop = new AbortController();
+  b.textContent = "まとめています…";
+  let line = "", failed = false;
+  try { line = await gistOfDay(linesOf(key), topicSamples(key), stop.signal); } catch (e) { failed = true; if (!stop.signal.aborted) console.error(e); }
+  remakeStop = null;
+  if (stop.signal.aborted || topicDay !== key) return;
+  b.textContent = name;
+  if (!line) { $("topic-from").hidden = false; $("topic-from").textContent = failed ? "いまはAIでまとめられませんでした" : "トピックになりそうなことが見つかりませんでした"; return; }
+  if (box.value !== was) return; // 待っている間に、自分で書いた
+  remade = { key, line };
+  box.value = line;
+  box.setSelectionRange(line.length, line.length);
+}
+$("topic-remake").addEventListener("click", remakeTopic);
+keepKeyboard($("topic-remake"));
+
+/* 好みのメモ。直した・消した・自分で書いたトピックから AI が作り、次にまとめるときに使う。
+   同期と控えに乗るように、topics に { id: "memo", text: "", memo, learned: 最後に学んだ時刻 } として置く（text が空なので、トピックとしては出ない） */
+const MEMO = "memo";
+const LEARN_AFTER = 3, LEARN_DAYS = 12; // 何回直したら学ぶか・見本にする日数
+let learning = false, learnFailed = 0, learnTimer = 0;
+const memoOf = () => topics.find((t) => t.id === MEMO);
+/** 本人が決めたトピックの日。新しく決めたものから */
+const fixedDays = () => topics.filter((t) => isDateKey(t.id) && !t.later && (t.auto === undefined ? t.text : t.auto !== t.text) && linesOf(t.id).length).sort((a, b) => b.updatedAt - a.updatedAt);
+const newlyFixed = () => fixedDays().filter((t) => t.updatedAt > (memoOf()?.learned ?? 0)).length;
+async function saveMemo(memo, learned) {
+  const before = memoOf(), next = { id: MEMO, text: "", memo, learned, updatedAt: stamp(before) };
+  if (!(await attempt(() => db.put("topics", next)))) return false;
+  topics = merge(topics, [next]);
+  return true;
+}
+/** asked は、設定の画面で押したとき。自動では、何回か直すごとに1回 */
+async function learn(asked) {
+  if (learning || !gistReady() || (!asked && (!maySend() || newlyFixed() < LEARN_AFTER || Date.now() - learnFailed < AGAIN))) return;
+  const days = fixedDays().slice(0, LEARN_DAYS), before = memoOf()?.memo ?? "", at = Date.now();
+  if (!days.length) return;
+  learning = true;
+  renderMemo();
+  let memo = "";
+  try { memo = await learnMemo(days.map((t) => ({ day: linesOf(t.id), ...(t.auto !== undefined && { ai: t.auto }), mine: t.text })), before, new AbortController().signal); } catch (e) { console.error(e); learnFailed = Date.now(); }
+  learning = false;
+  // 待っている間に本人が直したメモは、上書きしない
+  const kept = memo && (memoOf()?.memo ?? "") === before && (!$("memo-page").open || $("memo-text").value.trim() === before) && await saveMemo(memo, at);
+  if (kept && $("memo-page").open) $("memo-text").value = memo;
+  renderMemo();
+  if (asked) return toast(kept ? "好みのメモを新しくしました" : memo ? "書き直したメモを残しました" : "いまは学べませんでした。少しあとでもう一度押してください");
+  if (kept && !before && !usingDraft()) toast("直したトピックから、好みのメモを作りました", "見る", openMemo);
+}
+const learnSoon = () => { renderMemo(); clearTimeout(learnTimer); learnTimer = setTimeout(() => learn().catch(console.error), 4000); };
+setInterval(() => learn().catch(console.error), 60000); // 圏外で直した分は、つながってから
+function renderMemo() {
+  const memo = memoOf()?.memo, fixed = fixedDays().length, left = LEARN_AFTER - newlyFixed();
+  $("memo-brief").textContent = learning ? "学んでいます…" : memo ? "直した内容から学んだメモを使っています" : left > 0 ? `あと${left}回直すと、好みを学びます` : "まだありません";
+  $("memo-state").textContent = !fixed ? "まだ、直したトピックがありません。" : `直した・自分で決めたトピック：${fixed}日分${memo && left > 0 ? `（あと${left}回直すと、新しくします）` : ""}`;
+  $("memo-learn").disabled = learning || !fixed || !gistReady();
+  $("memo-learn").textContent = learning ? "学んでいます…" : "いまの分から学ぶ";
+}
+function openMemo() {
+  $("memo-text").value = memoOf()?.memo ?? "";
+  renderMemo();
+  $("memo-page").showModal();
+}
+$("open-memo").addEventListener("click", openMemo);
+$("memo-learn").addEventListener("click", () => learn(true).catch(console.error));
+// 閉じたときに残す。空にしたら、いままでの分は忘れて、次に直した分から学ぶ
+$("memo-page").addEventListener("close", async () => {
+  const memo = $("memo-text").value.trim(), before = memoOf();
+  if (memo === (before?.memo ?? "")) return;
+  if (await saveMemo(memo, memo ? before?.learned ?? 0 : Date.now())) toast(memo ? "好みのメモを残しました" : "好みのメモを消しました");
+  renderMemo();
+});
 
 /* 日付の長押しで、その日のトピックを吹き出しに出す */
 let popKey = null; // Android の「戻る」で閉じるため
@@ -5182,8 +5268,8 @@ async function importBackup(file) {
       .map(({ id, name, aliases, excluded, again, hidden, pref, updatedAt }) => ({ id, name, aliases, excluded, ...(Array.isArray(again) && again.length && { again: again.filter((x) => typeof x === "string") }), ...(hidden === true && { hidden }), ...(PREFS.includes(pref) && { pref }), updatedAt }));
     newSkips = newerThan(skips, (Array.isArray(data.skips) ? data.skips : []).filter((x) => x && typeof x.word === "string" && x.word && typeof x.core === "string" && x.core && x.id === `skip:${x.core}` && Number.isFinite(x.updatedAt)))
       .map(({ id, word, core, updatedAt }) => ({ id, word, core, updatedAt }));
-    newTopics = newerThan(topics, (Array.isArray(data.topics) ? data.topics : []).filter((x) => x && isDateKey(x.id) && typeof x.text === "string" && Number.isFinite(x.updatedAt)))
-      .map(({ id, text, auto, later, updatedAt }) => ({ id, text: text.trim(), ...(typeof auto === "string" && { auto }), ...(later === true && { later }), updatedAt }));
+    newTopics = newerThan(topics, (Array.isArray(data.topics) ? data.topics : []).filter((x) => x && (isDateKey(x.id) || (x.id === MEMO && typeof x.memo === "string")) && typeof x.text === "string" && Number.isFinite(x.updatedAt)))
+      .map(({ id, text, auto, later, memo, learned, updatedAt }) => ({ id, text: id === MEMO ? "" : text.trim(), ...(id === MEMO && { memo, learned: Number.isFinite(learned) ? learned : 0 }), ...(typeof auto === "string" && { auto }), ...(later === true && { later }), updatedAt }));
     // 打ち間違いの候補 [{ id: 日記, from, to }]。前に出したもの、無視した所、もう直っているものは足さない
     for (const [id, list] of Map.groupBy(Array.isArray(data.fixes) ? data.fixes.filter(isFix) : [], (f) => f.id)) {
       const incoming = newEntries.find((x) => x.id === id);
@@ -5475,6 +5561,7 @@ async function load() {
     savedSpots = s;
     skips = k;
     topics = p;
+    renderMemo();
     spotsFrom = null;
     const first = !loaded;
     loaded = true;
