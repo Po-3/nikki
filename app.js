@@ -19,7 +19,7 @@ import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./a
 import { photoZoom, pullToClose, floatGrip, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
 import { shorten, weight } from "./topic.js";
-import { gist } from "./gist.js";
+import { gist, gistOfDay } from "./gist.js";
 import { findTours, readTour } from "./tours.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
@@ -37,7 +37,9 @@ let trips = [];            // まとめ { id, title, start, end, cover: 表紙�
 let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
 let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
 let skips = [];            // 打ち間違いの提案で「無視する」を押した言葉 { id, word: 見せる言葉, core: 見分けるための前後2文字までの所, updatedAt }
-let topics = [];           // 本日のトピック { id: 日付, text, updatedAt }。1日に1つ。書いていない日は無い
+let topics = [];           // 本日のトピック { id: 日付, text, updatedAt, auto, later }。1日に1つ。書いていない日は無い
+                           // text が空のものは「トピックなしと決めた日」。auto は AI が出した1行（「なし」なら空）で、直し方の好みを知るために残す。
+                           // later は、その日のうちに消しただけなので、日付が変わったら自動で入れてよいという印
 let selected = todayKey(); // 表示している日
 let lastToday = selected; // 「今日」として見ていた日。日付が変わったことに気づくために使う
 let loaded = false;        // 保存してある日記を読み終えたか
@@ -549,16 +551,17 @@ function editTopic(key) {
   box.focus();
   box.setSelectionRange(box.value.length, box.value.length);
 }
-/** 書いたものを残す。空にしたら、トピックの無い日に戻す */
-async function saveTopic(key, words) {
+/** 書いたものを残す。空にしたら、トピックの無い日にする（消さずに空で残し、自動で作り直されたり、別の端末から戻ったりしないように）。auto は、AI が出した1行のとき */
+async function saveTopic(key, words, auto) {
   const text = words.replace(/\s+/g, " ").trim(), before = topics.find((t) => t.id === key);
   if (text === (before?.text ?? "")) return true;
-  const next = { id: key, text, updatedAt: stamp(before) };
-  if (!(await attempt(() => (text ? db.put("topics", next) : db.remove("topics", key))))) return false;
-  topics = text ? merge(topics, [next]) : topics.filter((t) => t.id !== key);
+  const from = before?.auto ?? auto;
+  const next = { id: key, text, ...(from !== undefined && { auto: from }), ...(!text && key >= todayKey() && { later: true }), updatedAt: stamp(before) };
+  if (!(await attempt(() => db.put("topics", next)))) return false;
+  topics = merge(topics, [next]);
   refresh();
   if (!text) toast("トピックを消しました", "元に戻す", async () => {
-    const back = revived(before);
+    const back = { ...before, updatedAt: stamp(topics.find((t) => t.id === key)) };
     if (!(await attempt(() => db.put("topics", back)))) return;
     topics = merge(topics, [back]);
     refresh();
@@ -618,7 +621,7 @@ async function gatherTopic(entry) {
   if (!line) return toast("まとめられることばがありませんでした", "自分で書く", () => editTopic(key));
   // 待っている間に自分で書いたものは、上書きしない
   if (topicDay === key || topicOf(key) !== (before?.text ?? "")) return toast("先に書いたトピックを残しました");
-  if (!(await saveTopic(key, line))) return;
+  if (!(await saveTopic(key, line, byAi ? line : undefined))) return;
   const day = key === selected ? "" : `${dayText(key)}の`;
   toast(byAi ? `${day}トピックに入れました` : `AIを使えなかったので、端末の中でまとめて${day}トピックに入れました`, "直す", () => editTopic(key), before && ["元に戻す", () => saveTopic(key, before.text)]);
 }
@@ -638,6 +641,78 @@ $("gist-yes").addEventListener("click", () => {
   const entry = entries.find((e) => e.id === gistEntry);
   if (entry && !gathering) gatherTopic(entry);
 });
+
+/* 日付が変わったら、前の日のトピックを自動で入れる。使うと決めた端末だけ（nikki-auto-topic に、使い始めの日を残す。使わないなら "off"） */
+const AUTO_KEY = "nikki-auto-topic";
+const BACK = 7;              // しばらく開かなかったときに、さかのぼる日数
+const AGAIN = 10 * 60000;    // うまくいかなかったとき、次に試すまで
+const openedAt = Date.now();
+let autoBusy = false, autoTimer = 0, autoFailed = 0, autoAsked = false;
+const autoSetting = () => setting(AUTO_KEY, "");
+
+/** まだトピックを決めていない、終わった日。古い順 */
+function daysToGather() {
+  const today = todayKey(), since = isDateKey(autoSetting()) ? autoSetting() : addDays(today, -1);
+  return Array.from({ length: BACK }, (_, i) => addDays(today, i - BACK)).filter((d) => {
+    const t = topics.find((x) => x.id === d);
+    return d >= since && (!t || (t.later && !t.text)) && entries.some((e) => e.date === d && e.text.trim());
+  });
+}
+/** 好みを知るための例。直したもの・消したものと、自分で書いたもの。新しいものから */
+function topicSamples() {
+  const recent = topics.toSorted((a, b) => b.id.localeCompare(a.id));
+  return {
+    fixed: recent.filter((t) => t.auto !== undefined && t.auto !== t.text && !t.later).slice(0, 12).map((t) => [t.auto, t.text]),
+    own: recent.filter((t) => t.auto === undefined && t.text).slice(0, 5).map((t) => t.text),
+  };
+}
+async function autoTopics() {
+  // ほかの端末で書いた分や、もう入れてあるトピックが届いてから（今日になってから、同期が1回済むのを待つ）
+  if (autoBusy || gathering || topicDay || document.hidden || autoSetting() === "off" || !gistReady() || syncState.okAt < Math.max(openedAt, +fromKey(todayKey())) || Date.now() - autoFailed < AGAIN) return;
+  const days = daysToGather();
+  if (!days.length) return;
+  if (!autoSetting()) { if (!autoAsked && !usingDraft() && !document.querySelector("dialog[open]")) askAuto(); return; } // 書いている途中には聞かない
+  autoBusy = true;
+  const made = [];
+  try {
+    for (const key of days) {
+      const list = entries.filter((e) => e.date === key && e.text.trim()).sort(inOrder).map((e) => brief(e.text));
+      const line = await gistOfDay(list, topicSamples(), new AbortController().signal);
+      const before = topics.find((t) => t.id === key);
+      if (topicDay === key || (before && !before.later) || autoSetting() === "off") continue; // 待っている間に、自分で書いた・やめた
+      // 時刻は、その日の始まりにする。ほかの端末で先に書いたものがあとから届いても、自動の分が負けるように
+      const next = { id: key, text: line, auto: line, updatedAt: Math.max(+fromKey(key), (before?.updatedAt ?? 0) + 1) };
+      if (!(await attempt(() => db.put("topics", next)))) break;
+      topics = merge(topics, [next]);
+      if (line) made.push(next);
+    }
+  } catch (e) { console.error(e); autoFailed = Date.now(); }
+  autoBusy = false;
+  if (!made.length) return;
+  if (topicDay) renderTopic(); else refresh();
+  if (usingDraft()) return; // 書いている間は、知らせで隠さない
+  const { id, text } = made.at(-1), name = id === addDays(todayKey(), -1) ? "昨日" : dayText(id);
+  toast(`${name}のトピックを入れました「${text}」`, "直す", () => editTopic(id), ["なしにする", () => saveTopic(id, "")]);
+}
+setInterval(() => autoTopics().catch(console.error), 60000); // 開いたまま日付が変わったときや、書き終わるのを待っていたとき
+const autoSoon = () => { clearTimeout(autoTimer); autoTimer = setTimeout(() => autoTopics().catch(console.error), 1500); };
+
+function askAuto() {
+  autoAsked = true;
+  $("auto-ask").showModal();
+}
+function setAuto(value) {
+  keepSetting(AUTO_KEY, value);
+  autoFailed = 0;
+  $("auto-ask").close();
+  renderAuto();
+  if (value !== "off") autoSoon();
+}
+const renderAuto = () => { $("auto-brief").textContent = isDateKey(autoSetting()) ? "自動で入れます（AIへ送ります）" : "自動では入れません"; };
+$("auto-yes").addEventListener("click", () => setAuto(isDateKey(autoSetting()) ? autoSetting() : addDays(todayKey(), -1)));
+$("auto-no").addEventListener("click", () => setAuto("off"));
+$("open-auto").addEventListener("click", askAuto);
+renderAuto();
 
 /* 日付の長押しで、その日のトピックを吹き出しに出す */
 let popKey = null; // Android の「戻る」で閉じるため
@@ -4024,7 +4099,7 @@ for (const b of $("month-shape").children) b.addEventListener("click", () => {
 function renderMonthList() {
   const month = selected.slice(0, 7);
   const byDay = Map.groupBy(entries.filter((e) => e.date.startsWith(month)).sort(inOrder), (e) => e.date);
-  for (const t of topics) if (t.id.startsWith(month) && !byDay.has(t.id)) byDay.set(t.id, []); // トピックだけの日も並べる
+  for (const t of topics) if (t.text && t.id.startsWith(month) && !byDay.has(t.id)) byDay.set(t.id, []); // トピックだけの日も並べる
   const days = [...byDay].sort(([a], [b]) => b.localeCompare(a));
   $("timeline").replaceChildren(...(days.length ? days.map(([d, list]) => {
     const b = button("day-row", "", () => goToDay(d));
@@ -4619,7 +4694,7 @@ function renderSearch() {
   const found = all.filter((e) => (!searchYear || e.date.startsWith(searchYear)) && (!photosOnly || e.photos.length)).sort((a, b) => inOrder(b, a));
   const foundSpots = narrowed ? [] : spots.filter((s) => [s.name, ...s.aliases].some((n) => typed.length ? has(n) : matches(n, words)));
   const total = found.length;
-  const foundTopics = photosOnly ? [] : topics.filter((t) => (!searchYear || t.id.startsWith(searchYear)) && (!typed.length || has(t.text)) && days.every(([, on]) => on(t.id))).sort((a, b) => b.id.localeCompare(a.id));
+  const foundTopics = photosOnly ? [] : topics.filter((t) => t.text && (!searchYear || t.id.startsWith(searchYear)) && (!typed.length || has(t.text)) && days.every(([, on]) => on(t.id))).sort((a, b) => b.id.localeCompare(a.id));
   const kept = (e) => (!searchYear || e.date.startsWith(searchYear)) && (!photosOnly || e.photos.length) && days.every(([, on]) => on(e.date));
   const guessed = likely.map((g) => ({ ...g, days: g.days.filter(kept) })).filter((g) => g.days.length);
   $("search-count").textContent = guessed.length ? "" : !total ? (foundTrips.length + foundSpots.length + foundTopics.length ? "" : "見つかりませんでした。")
@@ -5075,8 +5150,8 @@ async function importBackup(file) {
       .map(({ id, name, aliases, excluded, again, hidden, pref, updatedAt }) => ({ id, name, aliases, excluded, ...(Array.isArray(again) && again.length && { again: again.filter((x) => typeof x === "string") }), ...(hidden === true && { hidden }), ...(PREFS.includes(pref) && { pref }), updatedAt }));
     newSkips = newerThan(skips, (Array.isArray(data.skips) ? data.skips : []).filter((x) => x && typeof x.word === "string" && x.word && typeof x.core === "string" && x.core && x.id === `skip:${x.core}` && Number.isFinite(x.updatedAt)))
       .map(({ id, word, core, updatedAt }) => ({ id, word, core, updatedAt }));
-    newTopics = newerThan(topics, (Array.isArray(data.topics) ? data.topics : []).filter((x) => x && isDateKey(x.id) && typeof x.text === "string" && x.text.trim() && Number.isFinite(x.updatedAt)))
-      .map(({ id, text, updatedAt }) => ({ id, text, updatedAt }));
+    newTopics = newerThan(topics, (Array.isArray(data.topics) ? data.topics : []).filter((x) => x && isDateKey(x.id) && typeof x.text === "string" && Number.isFinite(x.updatedAt)))
+      .map(({ id, text, auto, later, updatedAt }) => ({ id, text: text.trim(), ...(typeof auto === "string" && { auto }), ...(later === true && { later }), updatedAt }));
     // 打ち間違いの候補 [{ id: 日記, from, to }]。前に出したもの、無視した所、もう直っているものは足さない
     for (const [id, list] of Map.groupBy(Array.isArray(data.fixes) ? data.fixes.filter(isFix) : [], (f) => f.id)) {
       const incoming = newEntries.find((x) => x.id === id);
@@ -5423,7 +5498,7 @@ load().then(async (ok) => {
   await tidyPhotos().catch(console.error);
   if (weatherOnUse()) openTowns().catch(console.error); // 開いたときに、待たずに出せるように
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
-  await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); },
+  await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); autoSoon(); },
     driveLinked() { openStorage(); toast("つながりました。写真を写し始めます"); }, driveFailed(why) { openStorage(); toast(why); } });
 }).catch(console.error);
 /** 使っていない写真の掃除は、控えではなく元の日記を見てから（控えに漏れがあると、使っている写真まで消してしまうため） */
