@@ -701,7 +701,7 @@ async function autoTopics() {
   if (topicDay) renderTopic(); else refresh();
   if (usingDraft()) return; // 書いている間は、知らせで隠さない
   const { id, text } = made.at(-1), name = id === addDays(todayKey(), -1) ? "昨日" : dayText(id);
-  toast(`${name}のトピックを入れました「${text}」`, "直す", () => editTopic(id), ["なしにする", () => saveTopic(id, "")]);
+  toast(`${name}のトピックを入れました「${text}」`, "決定", undefined, ["なしにする", () => saveTopic(id, "")], ["直す", () => editTopic(id)]); // もう保存してあるので、「決定」は閉じるだけ
 }
 setInterval(() => autoTopics().catch(console.error), 60000); // 開いたまま日付が変わったときや、書き終わるのを待っていたとき
 const autoSoon = () => { clearTimeout(autoTimer); autoTimer = setTimeout(() => autoTopics().catch(console.error), 1500); };
@@ -951,20 +951,22 @@ function hideToast() {
   if ($("toast").matches(":popover-open")) $("toast").hidePopover();
 }
 
-/** also は、もう1つのボタン [文字, 押したとき]。左に置く */
-function toast(message, action, onAction, also) {
-  $("toast").querySelector(".also")?.remove();
-  $("toast").classList.toggle("two", !!also);
-  const button = $("toast").querySelector("button");
+/** also は、ほかのボタン [文字, 押したとき]。渡した順に、左から置く（2つまで） */
+function toast(message, action, onAction, ...also) {
+  also = also.filter(Boolean);
+  for (const b of $("toast").querySelectorAll(".also")) b.remove();
+  $("toast").classList.toggle("two", also.length > 0);
+  $("toast").classList.toggle("three", also.length > 1);
+  const button = $("toast").querySelector("button"); // .also を外したあとなので、いつも右端のボタン
   $("toast").querySelector("span").textContent = message;
   button.hidden = !action;
   button.textContent = action ?? "";
   button.onclick = () => { hideToast(); onAction?.(); };
-  if (also) $("toast").querySelector("span").after(Object.assign(el("button", "also", also[0]), { type: "button", onclick: () => { hideToast(); also[1](); } }));
+  button.before(...also.map(([text, run]) => Object.assign(el("button", "also", text), { type: "button", onclick: () => { hideToast(); run(); } })));
   toastShown = true;
   hostToast();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, also ? 10000 : action ? 7000 : 3500);
+  toastTimer = setTimeout(hideToast, also.length ? 10000 : action ? 7000 : 3500);
 }
 
 for (const d of document.querySelectorAll("dialog")) {

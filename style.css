@@ -429,6 +429,11 @@ body > #toast { bottom: min(calc(var(--composer, 72px) + 12px + var(--kb)), calc
 #toast.two:popover-open { display: grid; grid-template-columns: 1fr auto; gap: 0 18px; }
 #toast.two span { grid-column: 1 / -1; padding-bottom: 0; }
 #toast.two .also { text-align: left; }
+/* 3つのときは、右の2つを押しまちがえないように、幅と間をとる */
+#toast.three:popover-open { grid-template-columns: 1fr auto auto; }
+#toast.three button { min-width: 52px; text-align: right; }
+#toast.three button:last-child { font-weight: 700; }
+#toast.three span + .also { justify-self: start; } /* 右の空いた所を押して、消してしまわないように */
 #toast button { min-height: 44px; flex: none; color: var(--bar-act, var(--sun)); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
