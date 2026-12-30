@@ -512,6 +512,7 @@ function topicCard(key) {
   return card;
 }
 
+let tapMissed = ""; // 押してもまとめられなかった日。次に押したら、自分で書く欄を開く
 let topicDay = ""; // 書いている・直しているトピックの日。書いていなければ空
 function renderTopic() {
   const text = topicOf(selected), b = $("topic"), busy = gathering === selected;
@@ -519,7 +520,7 @@ function renderTopic() {
   b.classList.toggle("none", !text || busy);
   b.classList.toggle("long", [...text].length > 18); // 少し小さくして、1行に収まる分を増やす
   b.querySelector("span").textContent = busy ? "まとめています…" : text || `＋ ${selected === todayKey() ? "本日" : "この日"}のトピック`;
-  b.setAttribute("aria-label", `${topicName(selected)}${text ? `「${text}」を直す` : "を書く"}`);
+  b.setAttribute("aria-label", `${topicName(selected)}${busy ? "をまとめています。押すと自分で書く" : text ? `「${text}」を直す` : selected < todayKey() ? "を入れる" : "を書く"}`);
 }
 
 /** その場で書く。その日の日記から選んで、短く直してもよい */
@@ -572,12 +573,12 @@ async function saveTopic(key, words, auto) {
 async function closeTopic(keep = true) {
   const key = topicDay;
   if (!key || (keep && !(await saveTopic(key, $("topic-text").value))) || topicDay !== key) return;
-  topicDay = "";
+  topicDay = tapMissed = "";
   $("topic-form").hidden = true;
   document.body.classList.remove("topic-on");
   renderTopic();
 }
-$("topic").addEventListener("click", () => editTopic(selected));
+$("topic").addEventListener("click", () => tapTopic(selected));
 $("topic-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (composing) await settleWords();
@@ -658,6 +659,8 @@ function daysToGather() {
     return d >= since && (!t || (t.later && !t.text)) && entries.some((e) => e.date === d && e.text.trim());
   });
 }
+/** その日の日記の文。AI へ送る形で、書いた順 */
+const linesOf = (key) => entries.filter((e) => e.date === key && e.text.trim()).sort(inOrder).map((e) => brief(e.text));
 /** 好みを知るための例。直したもの・消したものと、自分で書いたもの。新しいものから */
 function topicSamples() {
   const recent = topics.toSorted((a, b) => b.id.localeCompare(a.id));
@@ -676,8 +679,7 @@ async function autoTopics() {
   const made = [];
   try {
     for (const key of days) {
-      const list = entries.filter((e) => e.date === key && e.text.trim()).sort(inOrder).map((e) => brief(e.text));
-      const line = await gistOfDay(list, topicSamples(), new AbortController().signal);
+      const line = await gistOfDay(linesOf(key), topicSamples(), new AbortController().signal);
       const before = topics.find((t) => t.id === key);
       if (topicDay === key || (before && !before.later) || autoSetting() === "off") continue; // 待っている間に、自分で書いた・やめた
       // 時刻は、その日の始まりにする。ほかの端末で先に書いたものがあとから届いても、自動の分が負けるように
@@ -713,6 +715,36 @@ $("auto-yes").addEventListener("click", () => setAuto(isDateKey(autoSetting()) ?
 $("auto-no").addEventListener("click", () => setAuto("off"));
 $("open-auto").addEventListener("click", askAuto);
 renderAuto();
+
+/* 上のトピックを押したとき。過去の日で空なら、その日の日記をまとめて入れる。入っていれば直す。今日の分は、日付が変わると自動で入るので、押したら自分で書く */
+const DAY_KEY = "nikki-day-gist"; // 1日分を送ってよいか（"1"／"off"）。「前の日のトピック」を使う端末では聞かない
+let tapStop = null;               // まとめている途中の、やめるための手がかり
+function tapTopic(key) {
+  if (gathering === key && tapStop) { tapStop.abort(); return editTopic(key); } // 待たずに自分で書く
+  const t = topics.find((x) => x.id === key), agreed = isDateKey(autoSetting()) || setting(DAY_KEY, "") === "1";
+  const settled = t && !t.later; // もう入っている・消した・ネタが無いと決まった日。同じものを入れ直さない
+  if (key >= todayKey() || settled || tapMissed === key || gathering || !gistReady() || !linesOf(key).length || (!agreed && setting(DAY_KEY, "") === "off")) return editTopic(key);
+  if (agreed) gatherDay(key); else $("day-ask").showModal();
+}
+async function gatherDay(key) {
+  const before = topicOf(key), stop = tapStop = new AbortController();
+  gathering = key;
+  renderTopic();
+  let line = "", failed = false;
+  try { line = await gistOfDay(linesOf(key), topicSamples(), stop.signal); } catch (e) { failed = true; if (!stop.signal.aborted) console.error(e); }
+  if (tapStop === stop) { tapStop = null; gathering = ""; }
+  renderTopic();
+  if (stop.signal.aborted) return;
+  if (topicDay === key || topicOf(key) !== before) return; // 待っている間に、自分で書いた・ほかから届いた
+  if (!line) {
+    tapMissed = key;
+    return toast(failed ? "いまはAIでまとめられませんでした" : "トピックになりそうなことが見つかりませんでした", "自分で書く", () => editTopic(key));
+  }
+  if (!(await saveTopic(key, line, line))) return;
+  if (key !== selected) toast(`${dayText(key)}のトピックを入れました「${line}」`, "直す", () => editTopic(key));
+}
+$("day-yes").addEventListener("click", () => { keepSetting(DAY_KEY, "1"); $("day-ask").close(); tapTopic(selected); });
+$("day-no").addEventListener("click", () => { keepSetting(DAY_KEY, "off"); $("day-ask").close(); editTopic(selected); });
 
 /* 日付の長押しで、その日のトピックを吹き出しに出す */
 let popKey = null; // Android の「戻る」で閉じるため

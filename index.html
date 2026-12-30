@@ -526,13 +526,25 @@
 
 <dialog id="auto-ask" aria-labelledby="auto-title">
   <h2 id="auto-title" tabindex="-1" autofocus>前の日のトピックを、自動で入れますか？</h2>
-  <p>日付が変わって「にっき」を開いたとき、前の日の日記をAI（Claude）が読んで、いちばんのことを1行で入れます。ネタが無い日は入れません。あとから直せます。
+  <p>日付が変わって「にっき」を開いたとき、前の日の日記をAI（Claude）が読んで、いちばんのことを1行で入れます。ネタが無い日は入れません。あとから直せます。過去の日の空のトピックを押したときも、その日の分を同じようにまとめます。
 
 AIへ送るのは、その日の日記の文の全部と、トピックの例（直したもの・自分で書いたもの）です。写真は送りません。</p>
   <div class="row">
     <button id="auto-no" class="text" type="button">入れない</button>
     <span class="spacer"></span>
     <button id="auto-yes" class="text primary" type="button">自動で入れる</button>
+  </div>
+</dialog>
+
+<dialog id="day-ask" aria-labelledby="day-ask-title">
+  <h2 id="day-ask-title" tabindex="-1" autofocus>この日の日記を、AIでまとめますか？</h2>
+  <p>その日の日記の文の全部と、トピックの例（直したもの・自分で書いたもの）をAI（Claude）へ送り、いちばんのことを1行で入れます。写真は送りません。
+
+次からは、過去の日の空のトピックを押すと、すぐにまとめます。入ったトピックを押すと、直せます。</p>
+  <div class="row">
+    <button id="day-no" class="text" type="button">自分で書く</button>
+    <span class="spacer"></span>
+    <button id="day-yes" class="text primary" type="button">送ってまとめる</button>
   </div>
 </dialog>
 
