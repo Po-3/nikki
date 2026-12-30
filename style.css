@@ -954,6 +954,9 @@ mark { padding: 1px 0; }
 :is(#turn-sign, #copying-sign).ready { background: var(--sun); color: var(--sun-ink); }
 /* 下へ払って閉じられることが分かる、つまみ */
 :is(.tall:not(#sorter), #month) > .sheet-head::before { content: ""; position: absolute; top: 5px; left: calc(50% - 18px); width: 36px; height: 4px; border-radius: 2px; background: currentColor; opacity: .22; }
+/* つまみのまわりの、透明なつかみ所（zoom.js の floatGrip）。幅は、両わきのボタンにかからない分だけ */
+.grip { position: fixed; inset: 0 auto auto calc(50% - 70px); width: 140px; height: calc(env(safe-area-inset-top) + 70px); margin: 0; padding: 0; border: 0; background: none; }
+:is(#sameday, #year) .grip { left: calc(50% - 50px); width: 100px; }
 #month > .sheet-head { position: relative; }
 #month > .sheet-head::before { top: -8px; }
 :is(.tall, #month).settling { transition: transform .2s ease-out; }

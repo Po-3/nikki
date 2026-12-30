@@ -88,10 +88,27 @@ function inSideways(target, end) {
   return false;
 }
 
+/** 画面をつかむ所（見出しと、そのすぐ上の暗い所）に触ったか。つまみは画面の上の端にあり、指は少し上に当たりやすい。ことばを入れる欄は除く */
+const onGrip = (e, sheet) => !e.target.closest("input, textarea, select") &&
+  (!!e.target.closest(".sheet-head, .grip") || (e.target === sheet && e.touches[0].clientY < sheet.getBoundingClientRect().top));
+
+/** つまみのまわりに、透明なつかみ所を重ねる。iPhone は、一覧が流れている間に触ると、見出しの上でも指の動きを一覧に使い、ページには知らせない。
+    一覧の中にある物はどう置いても同じなので、画面の最前面（popover）に出して、流れている間でもつかめるようにする */
+export function floatGrip(sheet) {
+  const grip = document.createElement("div");
+  grip.className = "grip";
+  grip.popover = "manual";
+  sheet.append(grip);
+  // 開くたびに出し直す（あとから出した物が前に来るので、画面より後に出す）
+  new MutationObserver(() => { grip.hidePopover(); if (sheet.open) grip.showPopover(); }).observe(sheet, { attributeFilter: ["open"] });
+}
+
 /** 下へ払って閉じる。写真は指についてきて、後ろの画面が透けて見える。拡大しているときは働かない。
-    sheet なら、下から出てくる画面。見出しか、いちばん上まで戻した一覧を引いたときに働き、縮まずに下がる */
+    sheet なら、下から出てくる画面。見出しか、いちばん上まで戻した一覧を引いたときに働き、縮まずに下がる。
+    見出しをつかんだときは、動き出しが斜めでもやめない（ほかに動かす物がないため） */
 export function pullToClose(viewer, track, sheet = false) {
   let from = null;     // 触り始めた所
+  let grip = false;    // 見出しをつかんでいるか
   let pulling = false; // 下へ引いている途中か
   let trail = [];      // 直前の動き（離したときの速さを測る）
   let timer = 0;
@@ -119,7 +136,8 @@ export function pullToClose(viewer, track, sheet = false) {
   viewer.addEventListener("touchstart", (e) => {
     if (viewer.classList.contains("settling")) return;
     if (e.touches.length > 1 || track.classList.contains("zoomed")) return clear(); // 2本指は拡大
-    if (sheet && (scrolledUp(e.target, viewer) || e.target.closest("textarea, input[type=range]"))) { from = null; return; }
+    grip = sheet && onGrip(e, viewer);
+    if (sheet && !grip && (scrolledUp(e.target, viewer) || e.target.closest("textarea, input[type=range]"))) { from = null; return; }
     from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     trail = [];
   }, { passive: true });
@@ -127,9 +145,9 @@ export function pullToClose(viewer, track, sheet = false) {
     if (!from || e.touches.length > 1) return;
     const x = e.touches[0].clientX - from.x, y = e.touches[0].clientY - from.y;
     if (!pulling) {
-      if (sheet && y > Math.abs(x) && e.cancelable) e.preventDefault(); // iPhone は、はじめの動きで止めないと一覧のほうが動く
-      if (Math.hypot(x, y) < TURN) return;
-      if (y < Math.abs(x) * 1.2) { from = null; return; } // 横へめくる、または上への動き
+      if (sheet && (grip || y > Math.abs(x)) && e.cancelable) e.preventDefault(); // iPhone は、はじめの動きで止めないと一覧のほうが動く
+      if ((grip ? y : Math.hypot(x, y)) < TURN) return;
+      if (!grip && y < Math.abs(x) * 1.2) { from = null; return; } // 横へめくる、または上への動き
       pulling = true;
     }
     if (e.cancelable) e.preventDefault();

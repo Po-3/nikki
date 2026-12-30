@@ -15,7 +15,7 @@ import { locate, findNearby, farText, REACH } from "./nearby.js";
 import { open as openPlaces } from "./branches.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
-import { photoZoom, pullToClose, pinchSteps, sideTurn } from "./zoom.js";
+import { photoZoom, pullToClose, floatGrip, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
 import { findTours, readTour } from "./tours.js";
 import { makeZip, readZip } from "./zip.js";
@@ -657,6 +657,7 @@ let viewerAt = null; // めくって、開いたのとは別の写真を見て�
 const resetZoom = photoZoom($("viewer-track"));
 pullToClose($("viewer"), $("viewer-track"));
 for (const d of document.querySelectorAll("dialog.tall:not(#sorter), #month, #editor")) pullToClose(d, d, true);
+for (const d of document.querySelectorAll("dialog.tall:not(#sorter, #search, #copying)")) floatGrip(d); // 「さがす」と「つなげて見る」は、見出しが一覧の外にあるので要らない
 
 /** 同じ画面に並んでいる日記の写真を、上から順に [[日記, 何枚目], …]。1件の中だけで行き止まりにしないため */
 function photosAround(b) {
