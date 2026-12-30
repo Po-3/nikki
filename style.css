@@ -1413,7 +1413,7 @@ svg.mark { flex: none; width: 15px; height: 15px; fill: var(--ring); stroke: non
 #draft-topic button { flex: none; min-height: 40px; border-radius: 12px; background: var(--fill); color: var(--sub); }
 #draft-topic #draft-topic-on { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 12px; }
 #draft-topic b { flex: none; font-weight: 600; font-size: 13px; }
-#draft-topic span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+#draft-topic span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: 14px; line-height: 1.35; } /* 何が入るか、押す前に全部見えるように */
 #draft-topic .mark { fill: none; stroke: currentColor; stroke-width: 1.8; }
 #draft-topic [aria-pressed=true] { background: var(--soft); color: var(--gold-ink); }
 #draft-topic [aria-pressed=true] span { color: var(--ink); font-weight: 600; }

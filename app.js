@@ -18,7 +18,7 @@ import { openTowns, townOf, findTowns, guessTowns, townsNamed, weatherBox, SOURC
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
 import { photoZoom, pullToClose, floatGrip, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
-import { headlines } from "./topic.js";
+import { shorten, weight } from "./topic.js";
 import { findTours, readTour } from "./tours.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
@@ -523,6 +523,7 @@ function renderTopic() {
 /** その場で書く。その日の日記から選んで、短く直してもよい */
 function editTopic(key) {
   hideDayPop();
+  clearTimeout(leaving); // 日記の欄のキーボードを閉じてすぐ押したとき、あとから届く片づけで閉じないように
   if (topicDay && topicDay !== key) saveTopic(topicDay, $("topic-text").value); // ほかの日を書いている途中だったとき
   if (document.querySelector("dialog[open]")) goToDay(key);
   else if (key !== selected) select(key);
@@ -531,8 +532,8 @@ function editTopic(key) {
   box.value = topicOf(key);
   box.placeholder = topicName(key);
   box.setAttribute("aria-label", topicName(key));
-  const list = entries.filter((e) => e.date === key).sort(inOrder);
-  const picks = headlines(list.map((e) => e.text).join("\n"), { limit: 8 }); // その日の全部から、トピックらしい順に
+  // その日の日記を1件ずつ1行に縮めて、トピックらしい順に並べる
+  const picks = [...new Set(entries.filter((e) => e.date === key).sort(inOrder).map((e) => [shorten(e.text), weight(e.text)]).sort((a, b) => b[1] - a[1]).map(([line]) => line).filter(Boolean))];
   $("topic-from").textContent = `${key === todayKey() ? "今日" : "この日"}の日記から選ぶ`;
   $("topic-from").hidden = !picks.length;
   $("topic-picks").replaceChildren(...picks.map((text) => {
@@ -590,30 +591,26 @@ $("topic-form").addEventListener("focusout", (e) => {
 document.addEventListener("visibilitychange", () => { if (document.hidden && topicDay) saveTopic(topicDay, $("topic-text").value); }); // そのままアプリが終わっても残るように
 
 /* 書いている文を、送るときにトピックにも入れる。同じことを2回書かなくて済むように。文は端末の中だけで縮める（topic.js） */
-let draftTopic = ""; // トピックにすると決めた1行。空なら、しない
-/** 書き足して候補が変わったら、選んでいたものを残し、無くなっていたら、いちばんよさそうなものにする */
-const pickedLine = (text) => { const list = headlines(text); return list.includes(draftTopic) ? draftTopic : list[0] ?? ""; };
+let draftTopic = ""; // トピックにすると決めたか。"on"、短いほうなら "short"、しないなら空。何を入れるかは、そのときの文の全体から作る
+const BRIEF = 12; // 「短く」のときの文字数
+const topicFrom = (text) => (draftTopic === "short" ? shorten(text, BRIEF) : shorten(text));
 function showDraftTopic() {
-  const list = when && !folded && !nearby && !typos.length ? headlines($("draft").value) : [];
+  const text = $("draft").value, line = when && !folded && !nearby && !typos.length ? topicFrom(text) : "";
   const box = $("draft-topic"), was = box.hidden;
-  box.hidden = !list.length;
-  if (list.length) {
-    if (draftTopic) draftTopic = pickedLine($("draft").value);
-    const b = $("draft-topic-on");
+  box.hidden = !line;
+  if (line) {
+    const b = $("draft-topic-on"), size = $("draft-topic-size");
     b.setAttribute("aria-pressed", !!draftTopic);
     b.querySelector("b").textContent = draftTopic ? "トピック" : topicOf(draftPlace().date) ? "トピックを替える" : "トピックにする";
-    b.querySelector("span").textContent = draftTopic || list[0];
-    $("draft-topic-next").hidden = !draftTopic || list.length < 2;
+    b.querySelector("span").textContent = line;
+    size.hidden = !draftTopic || shorten(text) === shorten(text, BRIEF);
+    size.textContent = draftTopic === "short" ? "長く" : "短く";
   }
   if (was !== box.hidden) fitDraft();
 }
-$("draft-topic-on").addEventListener("click", () => { draftTopic = draftTopic ? "" : headlines($("draft").value)[0] ?? ""; showDraftTopic(); keepDraft(); });
-$("draft-topic-next").addEventListener("click", () => {
-  const list = headlines($("draft").value);
-  draftTopic = list[(list.indexOf(draftTopic) + 1) % list.length] ?? "";
-  showDraftTopic();
-  keepDraft();
-});
+function setDraftTopic(way) { draftTopic = way; showDraftTopic(); keepDraft(); }
+$("draft-topic-on").addEventListener("click", () => setDraftTopic(draftTopic ? "" : "on"));
+$("draft-topic-size").addEventListener("click", () => setDraftTopic(draftTopic === "short" ? "on" : "short"));
 
 /* 日付の長押しで、その日のトピックを吹き出しに出す */
 let popKey = null; // Android の「戻る」で閉じるため
@@ -1284,7 +1281,7 @@ for (const type of ["touchend", "mousedown"]) $("composer").addEventListener(typ
   if (usingDraft() && e.cancelable && !e.target.closest("button, input, textarea, label")) e.preventDefault();
 }, { passive: false });
 $("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keepDraft(); });
-keepKeyboard($("draft-topic-on"), $("draft-topic-next"));
+keepKeyboard($("draft-topic-on"), $("draft-topic-size"));
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
 // 書いている所に💩を入れ、キーボードは閉じずに、続きを書けるようにする
 let composing = false; // かな漢字の変換中か
@@ -1538,7 +1535,7 @@ $("composer").addEventListener("submit", async (e) => {
   const place = draftPlace(), taken = when?.taken?.time === place.time;
   const did = made.filter((f) => tagged.text.includes(f.to)).map((f) => ({ ...f, done: true }));
   const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos: framed(tagged.text, photos), ...(draftStar && { star: true }), ...(did.length && { fixes: did }), createdAt: now, updatedAt: now };
-  const line = draftTopic && pickedLine(tagged.text), topicWas = topics.find((t) => t.id === entry.date);
+  const line = draftTopic && topicFrom(tagged.text), topicWas = topics.find((t) => t.id === entry.date);
   const topic = line && line !== topicWas?.text && { id: entry.date, text: line, updatedAt: stamp(topicWas) };
   const refill = (words) => { $("draft").value = words; draftGuard.start(words); };
   refill(""); // 残し終えるのを待つ間に打った字が、前の文の続きにならないように、先に空ける
@@ -5382,7 +5379,7 @@ tellUpdated();
 try {
   $("draft").value = localStorage.getItem(DRAFT_KEY) ?? "";
   setDraftStar(localStorage.getItem(DRAFT_STAR_KEY) === "1");
-  draftTopic = localStorage.getItem(DRAFT_TOPIC_KEY) ?? "";
+  draftTopic = { "": "", short: "short" }[localStorage.getItem(DRAFT_TOPIC_KEY) ?? ""] ?? "on"; // 1.39.0 は、選んだ文そのものを残していた
   when = JSON.parse(localStorage.getItem(DRAFT_WHEN_KEY)); // 下の set が下書きを書き直すので、先に読む
   if (when && when.on === when.day && when.day < todayKey()) when.on = todayKey(); // 開いたまま日付が変わったとき（followToday）と同じにする
   draftPhotos.set(JSON.parse(localStorage.getItem(DRAFT_PHOTOS_KEY)) ?? []);
