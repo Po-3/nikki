@@ -1288,9 +1288,20 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 dialog.settling { transition: transform .2s ease-out; }
 :is(#sameday, #year, #month) { overflow-x: hidden; }
 #copying .grip { left: calc(50% - 50px); width: 100px; }
-#copying .sheet-head #to-money { margin-right: auto; }
-#copying .sheet-head #to-poop { margin-left: auto; font-size: 20px; }
-#copying .sheet-head .head-text[hidden] { display: block; visibility: hidden; }
+/* 左の合計と右の回数は、同じ幅を取り合う。金額のけたが増えても、日付はまん中のまま。端は、下の天気の枠にそろえる。
+   --mid は、日付と両どなりのボタンと余白の幅。残りの半分に入るように、金額の字の大きさを決める */
+#copying .sheet-head { --mid: 264px; --edge: 12px; display: grid; grid-template-columns: minmax(max-content, 1fr) auto auto auto minmax(max-content, 1fr); }
+#copying .sheet-head > .icon[data-close] { position: absolute; left: 8px; }
+#copying .sheet-head .head-text { padding: 0 var(--edge); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#copying .sheet-head #to-money { padding-right: 0; text-align: left; font-size: clamp(11px, calc((min(100vw, 560px) - var(--mid)) / 2 / var(--long, 4)), 15px); }
+#copying .sheet-head #to-poop { padding-left: 0; text-align: right; }
+#to-money small { margin-left: 1px; font-size: .8em; }
+#to-poop i { margin-right: 2px; font-size: 20px; font-style: normal; vertical-align: -2px; }
+#copying .sheet-head .zero { color: var(--sub); }
+@media not all and (hover: none) and (pointer: coarse) { #copying .sheet-head #to-money { padding-left: 52px; } } /* 「‹」を描く端末では、その右に置く */
+@media (max-width: 380px) { #copying .sheet-head { --mid: 240px; gap: 2px; } #copying-title { min-width: 116px; } }
+@media (max-width: 340px) { #copying .sheet-head { --mid: 214px; --edge: 8px; } #copying .sheet-head #copying-title { min-width: 100px; font-size: 15px; } }
+#to-money { grid-area: 1 / 1; } #copying-prev { grid-area: 1 / 2; } #copying-title { grid-area: 1 / 3; } #copying-next { grid-area: 1 / 4; } #to-poop { grid-area: 1 / 5; } /* 出費や💩を使っていなくても、日付はまん中のまま */
 
 #copying-text > .uncopied { display: flex; align-items: center; gap: 8px; margin: 0 -20px 10px; padding: 0 20px; overflow-x: auto; scrollbar-width: none; text-indent: 0; font-size: 13px; color: var(--sub); white-space: nowrap; }
 #copying-text > .uncopied button { flex: none; min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--soft); color: var(--gold-ink); font-size: 14px; }

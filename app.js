@@ -3413,7 +3413,19 @@ function renderCopying() {
   $("copying-prev").disabled = !copyBeside(-1);
   $("copying-next").disabled = !copyBeside(1);
   for (const [id, part] of [["to-money", ".money"], ["to-poop", ".poop"]]) $(id).hidden = !$("copying-text").querySelector(part);
+  showTotals(list);
   showCopied();
+}
+/** 日付の左にその日の出費の合計、右に💩の回数。押すと下の内訳へ移る。0の日も、週や月を見に行けるように出しておく */
+function showTotals(list) {
+  const yen = yenSum(spentOn(copyDay).filter((r) => !r.out)), times = list.filter(isPoop).length;
+  $("to-money").replaceChildren(yen.toLocaleString("ja-JP"), el("small", "", "円"));
+  $("to-money").style.setProperty("--long", 1.2 + String(yen).length * 0.65 + (yen >= 1e6 ? 0.3 : 0)); // 何文字分の幅か。大きな金額は、日付を押しのけないように字を小さくする
+  $("to-money").setAttribute("aria-label", `この日の出費 ${yenText(yen)}`);
+  $("to-money").classList.toggle("zero", !yen);
+  $("to-poop").replaceChildren(el("i", "", POOP), `×${times}`);
+  $("to-poop").setAttribute("aria-label", `この日の${POOP} ${times}回`);
+  $("to-poop").classList.toggle("zero", !times);
 }
 /* ---------- その日の出費（家計簿へ書き写すため） ---------- */
 
