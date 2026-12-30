@@ -317,8 +317,8 @@ mark { background: var(--sun); color: var(--sun-ink); border-radius: 3px; }
 .rescue { flex: 0 0 100%; min-width: 0; display: flex; align-items: center; gap: 4px; padding-left: 14px; border-radius: 12px; background: var(--soft); color: var(--gold-ink); font-size: 14px; }
 .rescue span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rescue button { flex: none; min-height: 44px; padding: 0 10px; text-decoration: underline; text-underline-offset: 3px; }
-#resume p { white-space: pre-line; padding: 8px 2px 14px; color: var(--sub); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
-#resume h2 { font-size: 17px; font-weight: 400; outline: none; }
+#resume p, #gist-ask p { white-space: pre-line; padding: 8px 2px 14px; color: var(--sub); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+#resume h2, #gist-ask h2 { font-size: 17px; font-weight: 400; outline: none; }
 #draft-when button { min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--fill); color: var(--sub); }
 #draft::placeholder { color: var(--sub); }
 #send { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--sun); color: var(--sun-ink); }
@@ -1408,16 +1408,12 @@ svg.mark { flex: none; width: 15px; height: 15px; fill: var(--ring); stroke: non
 @media (max-height: 640px) { #app:has(#composer:focus-within) .bar { padding-top: 8px; } }
 @media (max-height: 400px) { #topic-picks { max-height: 116px; } }
 
-/* 書く欄の「トピックにする」 */
-#draft-topic { padding: 0 2px; }
-#draft-topic button { flex: none; min-height: 40px; border-radius: 12px; background: var(--fill); color: var(--sub); }
-#draft-topic #draft-topic-on { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 12px; }
-#draft-topic b { flex: none; font-weight: 600; font-size: 13px; }
-#draft-topic span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: 14px; line-height: 1.35; } /* 何が入るか、押す前に全部見えるように */
-#draft-topic .mark { fill: none; stroke: currentColor; stroke-width: 1.8; }
-#draft-topic [aria-pressed=true] { background: var(--soft); color: var(--gold-ink); }
-#draft-topic [aria-pressed=true] span { color: var(--ink); font-weight: 600; }
-#draft-topic [aria-pressed=true] .mark { fill: var(--ring); stroke: none; }
+/* 日記を長押しして、トピックにまとめる。指では、文字を選ぶ動きとぶつからないようにする */
+@media (pointer: coarse) {
+  #timeline .entry .words { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #timeline .entry .words a { -webkit-touch-callout: default; }
+}
+.entry.gathering .words { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 /* カレンダー・一覧・つなげて見る */
 .topic-line { display: flex; gap: 7px; font-size: 17px; line-height: 1.5; font-weight: 600; }

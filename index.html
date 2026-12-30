@@ -76,7 +76,6 @@
     <div id="draft-spots" class="suggest" hidden></div>
     <div id="draft-often" class="suggest" role="group" aria-label="この時間によく書くことば" hidden></div>
     <div id="draft-amount" class="suggest" role="group" aria-label="💩の量" hidden></div>
-    <div id="draft-topic" class="suggest" hidden><button id="draft-topic-on" type="button" aria-pressed="false"><svg class="mark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-5-6 5z"/></svg><b></b><span></span></button><button id="draft-topic-size" type="button" hidden>短く</button></div>
     <div id="draft-nearby" role="group" aria-label="近くの場所" hidden></div>
     <div id="draft-photos" class="tray" hidden></div>
     <textarea id="draft" rows="1" aria-label="日記を書く"></textarea>
@@ -510,6 +509,17 @@
     <button id="resume-no" class="text" type="button">破棄する</button>
     <span class="spacer"></span>
     <button id="resume-yes" class="text primary" type="button">続きを直す</button>
+  </div>
+</dialog>
+
+<dialog id="gist-ask" aria-labelledby="gist-title">
+  <h2 id="gist-title" tabindex="-1" autofocus>この日記をAIでまとめますか？</h2>
+  <p>長押しした日記1件の文だけを、AI（Claude）へ送り、トピックの1行にまとめます。ほかの日記・写真・日付は送りません。
+次からは、長押しするとすぐにまとめます。</p>
+  <div class="row">
+    <button class="text" type="button" data-close>やめる</button>
+    <span class="spacer"></span>
+    <button id="gist-yes" class="text primary" type="button">送ってまとめる</button>
   </div>
 </dialog>
 

@@ -5,6 +5,7 @@
 import * as db from "./db.js";
 import * as box from "./crypto.js";
 import * as drive from "./drive.js";
+import * as gist from "./gist.js";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { imageType, ownCover, sizeOf, usage, limitBytes, oldestSeen, forgetSeen, isFresh, fullRoom } from "./photos.js";
 
@@ -46,7 +47,9 @@ async function connect() {
     auth: { storageKey: AUTH_KEY, detectSessionInUrl: false },
     global: { fetch: (url, init = {}) => fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(90000) }) },
   });
-  drive.use(async () => (await client.auth.getSession()).data.session?.access_token ?? "");
+  const token = async () => (await client.auth.getSession()).data.session?.access_token ?? "";
+  drive.use(token);
+  gist.use(token);
   return client;
 }
 

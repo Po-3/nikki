@@ -3,8 +3,8 @@
 const HOLD = 500; // これだけ押し続けたら長押しとみなす（ミリ秒）
 const SLACK = 10; // 指がこれより動いたら、長押しではなくスクロール
 
-/** selector に当てはまるものを長押ししたら fn(要素) を呼ぶ */
-export function onHold(selector, fn) {
+/** selector に当てはまるものを長押ししたら fn(要素) を呼ぶ。except に当てはまる所では何もしない。touch なら、指やペンのときだけ（パソコンの右クリックや、文字を選ぶ動きはそのまま） */
+export function onHold(selector, fn, { except, touch } = {}) {
   let timer = 0;
   let start = null;
   let swallow = false; // 長押しのあと、指を離したときの「押した」を無視するか
@@ -14,7 +14,7 @@ export function onHold(selector, fn) {
     stop();
     swallow = false;
     const target = e.target.closest(selector);
-    if (!target || !e.isPrimary || e.button) return;
+    if (!target || !e.isPrimary || e.button || (except && e.target.closest(except)) || (touch && e.pointerType === "mouse")) return;
     start = { x: e.clientX, y: e.clientY };
     timer = setTimeout(() => { stop(); swallow = true; fn(target); }, HOLD);
   }, true);
@@ -26,7 +26,7 @@ export function onHold(selector, fn) {
   // Android は長押しでもこれが起きる。ブラウザの「画像を保存」などのメニューは出さない
   document.addEventListener("contextmenu", (e) => {
     const target = e.target.closest(selector);
-    if (!target) return;
+    if (!target || ((except || touch) && !start && !swallow)) return;
     e.preventDefault();
     if (swallow) return; // もう長押しとして扱った
     swallow = !!start;
