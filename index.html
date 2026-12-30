@@ -66,7 +66,7 @@
   <form id="composer">
     <div id="way-back" hidden><button type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><b></b><span></span></button><button class="icon" type="button" aria-label="戻る案内を消す"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="draft-rescue" class="rescue" role="status" hidden><span></span><button type="button">元に戻す</button><button class="icon" type="button" aria-label="戻さずに閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <div id="draft-typos" role="status" hidden></div>
+    <div id="draft-typos" class="typos" role="status" hidden></div>
     <div id="draft-spots" class="suggest" hidden></div>
     <div id="draft-often" class="suggest" role="group" aria-label="この時間によく書くことば" hidden></div>
     <div id="draft-amount" class="suggest" role="group" aria-label="💩の量" hidden></div>
@@ -233,7 +233,7 @@
     <span class="icon"></span>
   </div>
   <div class="backup">
-    <p class="state">「↑」を押したとき、打ち間違いかもしれない所があれば、送る前に知らせます。</p>
+    <p class="state">「↑」を押したとき、打ち間違いかもしれない所があれば、送る前に知らせます。日記を直して「保存」を押したときも、書き足した所を同じように調べます。</p>
     <p class="state">これまでの日記でよく書いている言葉、駅・町・施設の名前、一般によくある書き間違いと見比べて、この端末の中だけで調べます。文は、どこにも送りません。</p>
     <p class="state">「ふりかえり」の「なおし」と共通です。どちらかで直した打ち間違いはもう片方でも直り、無視した言葉はどちらにも出なくなります。</p>
     <button id="typo-turn" class="text" type="button">使う</button>
@@ -483,6 +483,7 @@
     <div id="edit-rescue" class="rescue" role="status" hidden><span></span><button type="button">元に戻す</button><button class="icon" type="button" aria-label="戻さずに閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <textarea id="edit-text" rows="5" aria-label="本文"></textarea>
     <button id="edit-hide" class="hide-kb" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="11.5" rx="2"/><path d="M7 7.5h.01M12 7.5h.01M17 7.5h.01M8.5 11.5h7M9 18.5l3 3 3-3"/></svg>キーボードを閉じる</button>
+    <div id="edit-typos" class="typos" role="status" hidden></div>
     <div id="edit-spots" class="suggest" hidden></div>
     <div id="edit-photos" class="tray" hidden></div>
     <div class="row">

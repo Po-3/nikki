@@ -181,7 +181,8 @@
 }
 :root[data-skin=insta] {
   .bar h1 { font-weight: 700; }
-  .day, .month-view .week .day { height: 54px; }
+  .day { height: 54px; }
+  .month-view .week .day { height: var(--cell); }
   .day b { width: 38px; height: 38px; border: 2px solid transparent; }
   .day.has b { background: linear-gradient(var(--card), var(--card)) padding-box, var(--ring4) border-box; }
   .day.has:not(.face) i, .day.has i { display: none; }
@@ -392,7 +393,7 @@
   .day b { font-weight: 700; }
   .day.has i { width: 8px; height: 8px; margin-top: 2px; background: #ff9600; border-radius: 50% 50% 50% 50% / 62% 62% 40% 40%; }
   .day { height: 52px; }
-  .month-view .week .day { height: 54px; }
+  .month-view .week .day { height: var(--cell); }
   .day.on:not(.face) b { box-shadow: 0 3px 0 var(--deep); }
   .day.on i { margin-top: 4px; }
   .day.today:not(.on) b { box-shadow: inset 0 0 0 2.5px var(--sun); }
@@ -452,7 +453,7 @@
   .weekdays { background: var(--label); padding: 3px 0; box-shadow: 0 1px 0 var(--line); }
   #track .week { padding: 0; }
   .day { height: 46px; box-shadow: inset 1px 0 0 var(--line); }
-  .month-view .week .day { height: 54px; }
+  .month-view .week .day { height: var(--cell); }
   .day:first-child { box-shadow: none; }
   .month-view .day { box-shadow: inset 1px 1px 0 var(--line); }
   .day.trip::before, .day.trip-start::before, .day.trip-end::before { top: 0 !important; left: 1px !important; right: 0 !important; height: 100% !important; border-radius: 0 !important; }

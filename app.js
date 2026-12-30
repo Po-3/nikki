@@ -104,10 +104,16 @@ const tripsOn = (key) => trips.filter((t) => t.start <= key && key <= t.end);
 const writtenDays = () => new Set(entries.map((e) => e.date));
 
 /** n か月ずらした月の、同じ日（31日が無い月は、その月の最後の日） */
-function shiftMonth(key, n) {
+function shiftMonth(key, n, day = fromKey(key).getDate()) {
   const d = fromKey(key);
   const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate();
-  return toKey(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last)));
+  return toKey(new Date(d.getFullYear(), d.getMonth() + n, Math.min(day, last)));
+}
+let turned = null; // 月をめくって着いた { key, day }。1/31 → 2/28 の次が 3/28 にならないように、もとの日を覚えておく
+function turnMonth(n) {
+  const day = turned?.key === selected ? turned.day : fromKey(selected).getDate();
+  turned = { key: shiftMonth(selected, n, day), day };
+  select(turned.key);
 }
 
 /** その月の日付のボタン。1日の曜日まで空ける */
@@ -134,7 +140,7 @@ function renderWeeks() {
     $("track").replaceChildren(...[-1, 0, 1].map((n) => {
       const page = el("div", "week");
       page.inert = n !== 0;
-      page.append(...monthCells(shiftMonth(selected, n), written, ranging ? pickRange : select));
+      page.append(...monthCells(shiftMonth(selected, n), written, ranging ? pickRange : openDay));
       return page;
     }));
     $("weeks").style.setProperty("--rows", Math.ceil($("track").children[1].childElementCount / 7));
@@ -517,14 +523,21 @@ function setMonthView(on) {
   toLatest();
 }
 $("view-toggle").addEventListener("click", () => setMonthView(!monthView));
-$("view-prev").addEventListener("click", () => select(shiftMonth(selected, -1)));
-$("view-next").addEventListener("click", () => select(shiftMonth(selected, 1)));
+$("view-prev").addEventListener("click", () => turnMonth(-1));
+$("view-next").addEventListener("click", () => turnMonth(1));
 
 function select(key) {
   selected = key;
   lastToday = todayKey(); // 日付が変わったあとに自分で選んだ日は、前の日でもそのまま開いておく
   render();
   toLatest();
+}
+
+/** 月の表示で日を押したとき。横向きのスマホでは、下に日記が出せないので、その日を開く */
+const flat = matchMedia("(orientation: landscape) and (max-height: 480px)");
+function openDay(key) {
+  select(key);
+  if (flat.matches && monthView) setMonthView(false);
 }
 
 // 知らせは、書く欄に重ねず、そのすぐ上に出す
@@ -795,7 +808,7 @@ const draftPhotos = photoTray($("draft-photos"), () => {
   keepDraft();
 });
 
-// 記録する時刻。書き終えて送ったときではなく、入力欄を押したとき { day, time, at }。picked は自分で選び直した時刻、over はそれが文の時刻の代わりに選んだ「いま」だという印、taken は付けた写真を撮った { date, time }
+// 記録する時刻。書き終えて送ったときではなく、入力欄を押したとき { day, time, at }。picked は自分で選び直した時刻、over はそれが文の時刻の代わりに選んだ「いま」だという印、taken は付けた写真を撮った { date, time }、chose は文の時刻を打った（時刻を選んだ）のがいつかを残した { time, day, now }
 let when = null;
 let waiting = false; // 続けて書けるように、送ったあとも書く形のまま待っているか。時刻は、次を打ち始めたときのものにする
 const draftEmpty = () => !$("draft").value.trim() && !draftPhotos.list.length && !addingPhotos;
@@ -824,17 +837,23 @@ function turnPage() {
   toLatest();
 }
 
+/** 日付が変わったあとの夜中に「23:50 到着」と書いたら、前の日の夜のこと */
+const nightOf = (day, now, time) => (now < "04:00" && time >= "18:00" ? addDays(day, -1) : day);
+/** 文の先頭の時刻が変わったら、それを打ったのがいつかを残す。書きかけを次の日に送っても、打った日の時刻として扱えるように */
+function noteChosen(time = leadingTime($("draft").value)) {
+  if (when && time !== (when.chose?.time ?? null)) when.chose = time ? { time, day: todayKey(), now: nowTime() } : undefined;
+}
 /** いまの下書きが入る日と時刻。自分で選んだ時刻、文の先頭に書いた時刻、入力欄を押した時刻の順に使う */
 function draftPlace() {
   const w = when ?? clockNow();
   const chosen = w.picked ?? leadingTime($("draft").value);
-  if (w.taken) return { date: w.taken.date, time: chosen ?? w.taken.time };
+  if (w.taken) return { date: chosen ? nightOf(w.taken.date, w.taken.time, chosen) : w.taken.date, time: chosen ?? w.taken.time };
   const time = chosen ?? w.time, on = w.on ?? selected; // 書いたあとで別の日を開いて読んでいても、書き始めた日に入れる
   if (on !== todayKey()) return { date: on, time };
-  // 日付が変わったあとの夜中に「23:50 到着」と書いたら、前の日の夜のこと
-  if (chosen && nowTime() < "04:00" && chosen >= "18:00") return { date: addDays(todayKey(), -1), time };
-  // 書いている途中で日付が変わったときは、いまより先の時刻なら、書き始めた日のこと
-  return { date: chosen && !(w.day < todayKey() && chosen > nowTime()) ? todayKey() : w.day, time };
+  if (!chosen) return { date: w.day, time };
+  const { day, now } = w.chose?.time === chosen ? w.chose : { day: w.day, now: w.time };
+  // 前の日から書いていて、打ったときより先の時刻なら、書き始めた日のこと
+  return { date: w.day < day && chosen > now ? w.day : nightOf(day, now, chosen), time };
 }
 
 const APART = 10; // 文に書いた時刻といまが、この分数より離れていたら、どちらで残すかを選べるようにする
@@ -926,6 +945,7 @@ $("draft-more").addEventListener("click", () => enterDraft($("draft").selectionS
 window.addEventListener("focus", () => setTimeout(tidyDraft)); // ほかのアプリや、写真を選ぶ画面から戻ったとき
 function pickTime(time) {
   when = { ...(when ?? clockNow()), picked: time, over: false };
+  noteChosen(time);
   dropTakenToast();
   renderWhen();
   keepDraft();
@@ -1074,6 +1094,7 @@ $("draft").addEventListener("input", () => {
   turnPage();
   if (!when || (waiting && !when.picked)) when = clockNow();
   waiting = false;
+  if (!when.picked) noteChosen();
   renderTypos();
   renderWhen();
   fitDraft();
@@ -1261,21 +1282,24 @@ async function ignoreWord(f) {
 
 function renderTypos(note = "") {
   typos = typos.filter((f) => $("draft").value.includes(f.from)); // 自分で書き直した所は消す
-  const box = $("draft-typos");
-  box.hidden = !typos.length && !note;
-  box.classList.toggle("many", typos.length > 1);
-  box.replaceChildren(...(typos.length > 1 ? [el("p", "ask", `打ち間違いではありませんか？（${typos.length}か所）`)] : []), ...typos.map((f) => {
+  drawTypos($("draft-typos"), typos, note, skipTypo, fixTypo);
+}
+/** 候補を並べる。書く欄と、日記を直す画面で使う */
+function drawTypos(box, list, note, onSkip, onFix) {
+  box.hidden = !list.length && !note;
+  box.classList.toggle("many", list.length > 1);
+  box.replaceChildren(...(list.length > 1 ? [el("p", "ask", `打ち間違いではありませんか？（${list.length}か所）`)] : []), ...list.map((f) => {
     const row = el("div", "typo"), say = el("p");
-    if (typos.length > 1) say.append(el("del", "", f.from), " → ", el("ins", "", f.to)); // いくつもあるときは短く並べて、キーボードが出ていても全部見えるように
+    if (list.length > 1) say.append(el("del", "", f.from), " → ", el("ins", "", f.to)); // いくつもあるときは短く並べて、キーボードが出ていても全部見えるように
     else say.append("「", el("del", "", f.from), "」は「", el("ins", "", f.to), "」ではありませんか？");
-    const skip = button("", `「${f.from}」を、今後も提案しない`, () => skipTypo(f));
+    const skip = button("", `「${f.from}」を、今後も提案しない`, () => onSkip(f));
     skip.textContent = "無視する";
-    const fix = button("fix-it", `「${f.from}」を「${f.to}」に直す`, () => fixTypo(f));
+    const fix = button("fix-it", `「${f.from}」を「${f.to}」に直す`, () => onFix(f));
     fix.textContent = "直す";
     keepKeyboard(skip, fix);
     row.append(say, skip, fix);
     return row;
-  }), ...(note && !typos.length ? [el("p", "note", note)] : []));
+  }), ...(note && !list.length ? [el("p", "note", note)] : []));
 }
 /** 候補を1つ片付けたあと。まだ送らず、文を見てもらう */
 function settleTypos(note) {
@@ -1512,7 +1536,63 @@ let editFinished = true; // 保存か削除で閉じたか
 const editState = () => JSON.stringify([$("edit-date").value, $("edit-time").value, $("edit-text").value, editPhotos.list.map((p) => p.id)]);
 let editBefore = "";
 let editWritten = null; // 本文の先頭にある時刻
-let editing = null; // 直している日記の、開いたときの内容。直している間にほかの端末で消されても、保存できるように
+let editing = null; // 直している日記の、開いたときの内容。直している間に、ほかの端末で消されたり直されたりしても、保存できるように
+
+/* 直した文の打ち間違いも、保存する前に知らせる。前からあった所は「なおし」に任せて、ここでは出さない */
+let editTypos = [], editLooked = null, editMade = []; // 書く欄の typos・lookedAt・made と同じ
+function renderEditTypos(note = "") {
+  editTypos = editTypos.filter((f) => $("edit-text").value.includes(f.from));
+  drawTypos($("edit-typos"), editTypos, note, async (f) => {
+    if (!(await ignoreWord(f))) return;
+    editTypos = editTypos.filter((x) => typoCheck.coreOf(x) !== typoCheck.coreOf(f));
+    settleEditTypos("そのままにしました。「保存」を押せます");
+  }, async (f) => {
+    await settleWords();
+    const t = $("edit-text"), at = placeOfTypo(f, t.value);
+    if (at < 0) return;
+    editMade.push(typoCheck.wide(f, t.value, at));
+    t.setRangeText(f.to, at, at + f.from.length, "end");
+    const left = new Set(editTypos.filter((x) => x !== f).map((x) => x.from).concat(f.from));
+    editTypos = typosIn(t.value).filter((x) => left.has(x.from));
+    editGuard.start(t.value, { forget: false });
+    settleEditTypos("直しました。文を確かめて「保存」を押せます");
+  });
+}
+function settleEditTypos(note) {
+  editLooked = $("edit-text").value;
+  renderEditTypos(note);
+  keepEdit();
+  fitEdit();
+}
+/** 保存してよければ true。候補が見つかったら出して false を返す */
+function lookOverEdit() {
+  const raw = $("edit-text").value;
+  if (editTypos.length && Date.now() - askedAt < 700) return false;
+  if (raw === editLooked || raw === editing.text || !raw.trim()) return true;
+  editLooked = raw;
+  const before = new Set(typosIn(editing.text).map((f) => f.from));
+  editTypos = typosIn(raw).filter((f) => !before.has(f.from));
+  if (!editTypos.length) return true;
+  askedAt = Date.now();
+  renderEditTypos();
+  fitEdit();
+  $("edit-typos").scrollIntoView({ block: "nearest" });
+  return false;
+}
+
+/** 直している間に、ほかの端末の直しが届いていたら合わせる。こちらで触っていない所は、届いたほうを使う。文を両方で直していたら、届いたほうを other で返す */
+function joinEdit(mine, now) {
+  if (!now || now.updatedAt === editing.updatedAt) return mine;
+  const ids = (list) => list.map((p) => p.id), has = (list, p) => list.some((x) => x.id === p.id);
+  const kept = { text: mine.text === editing.text.trim(), date: mine.date === editing.date, time: mine.time === timeOf(editing), photos: String(ids(mine.photos)) === String(ids(editing.photos)) };
+  return {
+    text: kept.text ? now.text : mine.text,
+    date: kept.date ? now.date : mine.date,
+    time: kept.time && (kept.text || timeOf(now) !== timeOf(editing)) ? timeOf(now) : mine.time,
+    photos: kept.photos ? now.photos : [...mine.photos.filter((p) => has(now.photos, p) || !has(editing.photos, p)), ...now.photos.filter((p) => !has(editing.photos, p) && !has(mine.photos, p))],
+    other: !kept.text && ![mine.text, editing.text].includes(now.text) ? now : null,
+  };
+}
 
 function openEditor(entry, fresh = false) {
   const kept = !fresh && keptEdit();
@@ -1531,6 +1611,8 @@ function openEditor(entry, fresh = false) {
   editWritten = leadingTime(entry.text);
   $("edit-text").value = entry.text;
   editPhotos.set(entry.photos);
+  [editTypos, editLooked, editMade] = [[], null, []];
+  renderEditTypos();
   showStar($("edit-star"), entry);
   editBefore = editState();
   editFinished = false;
@@ -1544,7 +1626,8 @@ function keepEdit() {
   if (editFinished) return;
   try {
     if (editState() === editBefore) { if (keptEdit()?.id === editingId) dropEdit(); }
-    else localStorage.setItem(EDIT_KEY, JSON.stringify({ id: editingId, date: $("edit-date").value, time: $("edit-time").value, text: $("edit-text").value, photos: editPhotos.list }));
+    else localStorage.setItem(EDIT_KEY, JSON.stringify({ id: editingId, date: $("edit-date").value, time: $("edit-time").value, text: $("edit-text").value, photos: editPhotos.list,
+      base: (({ date, time, timeSet, text, photos, updatedAt }) => ({ date, time, timeSet, text, photos, updatedAt }))(editing) }));
   } catch { /* 控えられなくても直せる */ }
 }
 const dropEdit = () => { try { localStorage.removeItem(EDIT_KEY); } catch { /* 控えなし */ } };
@@ -1556,6 +1639,7 @@ function resumeEdit(kept) {
   const entry = entries.find((x) => x.id === kept.id);
   if (!entry) return;
   openEditor(entry, true);
+  if (kept.base) editing = { ...entry, ...kept.base }; // 直し始めたときの内容。そのあと、ほかの端末で直されているかもしれない
   $("edit-date").value = kept.date;
   $("edit-time").value = kept.time;
   $("edit-text").value = kept.text;
@@ -1580,6 +1664,7 @@ $("edit-text").addEventListener("input", () => {
   const written = leadingTime($("edit-text").value);
   if (written && written !== editWritten) $("edit-time").value = written;
   editWritten = written;
+  if (!$("edit-typos").hidden) renderEditTypos();
 });
 $("edit-add-photo").addEventListener("click", () => pickPhotos(editPhotos));
 
@@ -1607,13 +1692,14 @@ $("edit-form").addEventListener("submit", async (e) => {
   if (addingPhotos) return toast("写真を読み込んでいます。少し待ってください。");
   const now = entries.find((x) => x.id === editingId);
   const before = now ?? editing;
-  const text = $("edit-text").value.trim();
-  const photos = editPhotos.list;
-  if (!text && !photos.length) return toast("中身が空です。消すときは「削除」を押してください。");
+  if (!$("edit-text").value.trim() && !editPhotos.list.length) return toast("中身が空です。消すときは「削除」を押してください。");
+  if (!lookOverEdit()) return;
+  const { text, photos, date, time, other } = joinEdit({ text: $("edit-text").value.trim(), photos: editPhotos.list, date: $("edit-date").value, time: $("edit-time").value.slice(0, 5) }, now);
   const tagged = takeTags(text);
   const added = tagged.names.map(newSpot);
+  const did = editMade.filter((f) => tagged.text.includes(f.to)).map((f) => ({ ...f, done: true }));
   const { timeSet, ...rest } = before;
-  const updated = { ...rest, date: $("edit-date").value, ...chosenTime($("edit-time").value.slice(0, 5), tagged.text), text: tagged.text, photos: framed(tagged.text, photos, before), updatedAt: now ? stamp(now) : revived(before).updatedAt };
+  const updated = { ...rest, date, ...chosenTime(time, tagged.text), text: tagged.text, photos: framed(tagged.text, photos, before), ...(did.length && { fixes: [...(rest.fixes ?? []), ...did] }), updatedAt: now ? stamp(now) : revived(before).updatedAt };
   if (!(await attempt(() => db.putAll({ entries: [updated], spots: added })))) return;
   entries = merge(entries, [updated]);
   editFinished = true;
@@ -1623,7 +1709,21 @@ $("edit-form").addEventListener("submit", async (e) => {
   if (!document.querySelector("dialog[open]")) selected = updated.date;
   refresh();
   if (added.length) announceSpots(updated, added);
+  const [same, n] = fixSame(did);
+  if (n) await changeEntries(same, `「なおし」にあった同じ打ち間違い${n}件も直しました`);
+  if (other) await keepOther(other);
 });
+/** 同じ日記を、ほかの端末でも直していたとき。こちらの文で保存したうえで、あちらの文も「最近消した日記」に残し、並べて残せるようにもする */
+async function keepOther({ date, time, timeSet, text, createdAt }) {
+  const copy = { id: newId(), date, time, ...(timeSet && { timeSet }), text, photos: [], createdAt, updatedAt: Date.now() };
+  await db.keepGone(copy).catch(console.error);
+  toast("この日記は、ほかの端末でも直されていました。\nこちらの文で保存し、あちらの文は「最近消した日記」に入れました", "両方並べて残す", async () => {
+    const back = revived(copy);
+    if (!(await attempt(() => db.put("entries", back)))) return;
+    entries = merge(entries, [back]);
+    refresh();
+  });
+}
 
 $("edit-delete").addEventListener("click", async () => {
   const entry = entries.find((x) => x.id === editingId);
@@ -4465,7 +4565,8 @@ for (const [page, list, prev, next, name] of [
     setTimeout(() => {
       track.style.transition = track.style.transform = "";
       busy = false;
-      if (dir) select(monthView ? shiftMonth(selected, dir) : addDays(selected, dir * 7));
+      if (dir && monthView) turnMonth(dir);
+      else if (dir) select(addDays(selected, dir * 7));
     }, 230);
   };
 
@@ -5082,6 +5183,7 @@ try {
   $("draft").value = localStorage.getItem(DRAFT_KEY) ?? "";
   setDraftStar(localStorage.getItem(DRAFT_STAR_KEY) === "1");
   when = JSON.parse(localStorage.getItem(DRAFT_WHEN_KEY)); // 下の set が下書きを書き直すので、先に読む
+  if (when && when.on === when.day && when.day < todayKey()) when.on = todayKey(); // 開いたまま日付が変わったとき（followToday）と同じにする
   draftPhotos.set(JSON.parse(localStorage.getItem(DRAFT_PHOTOS_KEY)) ?? []);
   draftGuard.start($("draft").value, { forget: false });
 } catch { /* 下書きなし */ }

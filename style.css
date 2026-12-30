@@ -501,14 +501,14 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 #view-toggle { width: 100%; min-height: 22px; padding: 0; position: relative; }
 #view-toggle::after { content: ""; position: absolute; inset: -6px 25% -10px; }
 #view-toggle i { width: 36px; height: 4px; border-radius: 2px; background: var(--line); }
-.month-view #weeks { height: calc(var(--rows) * 54px); transition: height .22s ease-out; }
-.month-view .week .day { height: 54px; }
-.month-view .week .day::before { top: 5px; height: 44px; }
+.month-view #weeks { --cell: 54px; height: calc(var(--rows) * var(--cell)); transition: height .22s ease-out; }
+.month-view .week .day { height: var(--cell); }
+.month-view .week .day::before { top: 5px; height: calc(var(--cell) - 10px); }
 .month-view .day.trip-start::before { left: 3px; border-radius: 12px 0 0 12px; }
 .month-view .day.trip-end::before { right: 3px; border-radius: 0 12px 12px 0; }
 .month-view .day.trip-start.trip-end::before { border-radius: 12px; }
 .month-view .day.on:not(.face) b { border-radius: 50%; }
-.month-view .day.face b { width: 44px; height: 44px; border-radius: 11px; overflow: hidden; color: #fff; font-weight: 600; font-size: 15px; background: var(--hole); text-shadow: 0 0 3px rgb(0 0 0 / .8), 0 1px 6px rgb(0 0 0 / .6); }
+.month-view .day.face b { width: calc(var(--cell) - 10px); height: calc(var(--cell) - 10px); border-radius: 11px; overflow: hidden; color: #fff; font-weight: 600; font-size: 15px; background: var(--hole); text-shadow: 0 0 3px rgb(0 0 0 / .8), 0 1px 6px rgb(0 0 0 / .6); }
 .day.face b img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; border-radius: inherit; filter: brightness(.84); }
 .day.face b { position: relative; z-index: 0; isolation: isolate; }
 .day.face i { display: none; }
@@ -1142,19 +1142,19 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 #spot-facts .fix-count::after { content: ""; position: absolute; inset: -12px -20px; }
 
 /* 送る前の、打ち間違いの提案 */
-#draft-typos { order: 0; flex: 0 0 100%; min-width: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 6px; }
-#draft-typos .typo { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--soft); color: var(--ink); }
-#draft-typos p { margin: 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; word-break: auto-phrase; }
-#draft-typos .typo p { flex: 1 1 190px; }
-#draft-typos del { text-decoration: line-through 1.5px var(--danger); }
-#draft-typos ins { font-weight: 600; text-decoration: none; }
-#draft-typos button { flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; font-size: 15px; color: var(--ink); background: var(--card); }
-#draft-typos .fix-it { background: var(--sun); color: var(--sun-ink); font-weight: 600; }
-#draft-typos.many { gap: 0; padding: 6px 0 4px; border-radius: 14px; background: var(--soft); color: var(--ink); }
-#draft-typos.many .typo { flex-wrap: nowrap; padding: 2px 8px 2px 14px; border-radius: 0; background: none; }
-#draft-typos.many .typo p { flex: 1 1 0; min-width: 0; line-height: 1.35; }
-#draft-typos .ask { padding: 0 14px 2px; font-size: 13px; color: var(--gold-ink); }
-#draft-typos .note { padding: 6px 14px; border-radius: 12px; background: var(--soft); color: var(--gold-ink); font-size: 14px; }
+:is(#draft-typos, #edit-typos) { order: 0; flex: 0 0 100%; min-width: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 6px; }
+:is(#draft-typos, #edit-typos) .typo { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--soft); color: var(--ink); }
+:is(#draft-typos, #edit-typos) p { margin: 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; word-break: auto-phrase; }
+:is(#draft-typos, #edit-typos) .typo p { flex: 1 1 190px; }
+:is(#draft-typos, #edit-typos) del { text-decoration: line-through 1.5px var(--danger); }
+:is(#draft-typos, #edit-typos) ins { font-weight: 600; text-decoration: none; }
+:is(#draft-typos, #edit-typos) button { flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; font-size: 15px; color: var(--ink); background: var(--card); }
+:is(#draft-typos, #edit-typos) .fix-it { background: var(--sun); color: var(--sun-ink); font-weight: 600; }
+:is(#draft-typos, #edit-typos).many { gap: 0; padding: 6px 0 4px; border-radius: 14px; background: var(--soft); color: var(--ink); }
+:is(#draft-typos, #edit-typos).many .typo { flex-wrap: nowrap; padding: 2px 8px 2px 14px; border-radius: 0; background: none; }
+:is(#draft-typos, #edit-typos).many .typo p { flex: 1 1 0; min-width: 0; line-height: 1.35; }
+:is(#draft-typos, #edit-typos) .ask { padding: 0 14px 2px; font-size: 13px; color: var(--gold-ink); }
+:is(#draft-typos, #edit-typos) .note { padding: 6px 14px; border-radius: 12px; background: var(--soft); color: var(--gold-ink); font-size: 14px; }
 #skips .row { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 #skips .row button { flex: none; width: auto; margin: 4px 0; padding: 0 14px; font-size: 14px; }
 #skips .row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -1327,3 +1327,41 @@ dialog.settling { transition: transform .2s ease-out; }
 #town-list .off { color: var(--sub); font-size: 15px; }
 #town-list .none { padding: 12px 4px; text-align: left; font-size: 15px; color: var(--sub); }
 #gone-clear { display: block; margin: 14px auto 0; color: var(--danger); }
+
+/* ---------- 低い画面・狭い画面 ---------- */
+/* 小さい端末では、1日の枠を少し低くして、下に日記が見えるようにする */
+@media (max-height: 700px) { .month-view #weeks { --cell: 46px; } }
+@media (max-height: 640px) { #app:has(#composer:focus-within) #month-make { display: none; } }
+/* 横向きのスマホでは、1か月と日記は一度に入らない。月だけを画面に収め、日を押したらその日を開く（app.js の openDay） */
+@media (orientation: landscape) and (max-height: 480px) {
+  .month-view #weeks { --cell: min(54px, calc((var(--height, 100vh) - var(--above, 166px) - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / var(--rows))); }
+  .month-view .day:not(.face) b { width: 28px; height: min(28px, calc(var(--cell) - 9px)); }
+  .month-view .day.face b { width: calc(var(--cell) - 5px); height: calc(var(--cell) - 5px); font-size: min(15px, calc(var(--cell) - 14px)); line-height: 1; }
+  .month-view .week .day::before { top: 2px; height: calc(var(--cell) - 5px); }
+  body.month-view:not(.month-list, :has(#composer:focus-within)) :is(#timeline, #composer, #month-make) { display: none; }
+}
+@media (orientation: landscape) and (max-height: 345px) { /* ブラウザの帯があるとき。一覧への切り替えは、縦に戻せば使える */
+  body.month-view:not(.month-list) { --above: 116px; }
+  body.month-view:not(.month-list) #month-shape { display: none; }
+}
+@media (max-width: 340px) {
+  #composer:not(.writing) #draft::placeholder { font-size: 13px; letter-spacing: -.02em; }
+  #composer.writing #draft-when label { padding: 0 8px; }
+  #composer.writing #draft-when label svg { display: none; }
+  #composer.writing #send { width: 44px; }
+  #composer.writing .two { gap: 3px; }
+  #composer.writing .two :is(label, #when-now) { padding: 0 4px; font-size: 12px; }
+  #composer.writing .two #draft-time { width: 2.6em; }
+  #composer.writing :is(#add-photo, #draft-hide, #add-poop) { width: 36px; }
+  #composer.writing .two ~ #send { width: 42px; }
+}
+/* 見た目は変えずに、押せる所を44pxほどまで広げる */
+:is(#view-prev, #view-next, #month-shape button, #month-make) { position: relative; }
+:is(#view-prev, #view-next)::after { content: ""; position: absolute; inset: 0 -5px; }
+#month-shape button::after { content: ""; position: absolute; inset: -5px 0; }
+#month-make::after { content: ""; position: absolute; inset: -3px 0; }
+#view-toggle::after { inset: -8px 25% -12px; }
+.lay-standard .entry .time { min-height: 46px; }
+/* 直す画面は両わきが狭いので、ことばを短い幅で折って、ボタンを横に並べる */
+#edit-typos:not(.many) .typo p { flex-basis: 110px; }
+#edit-typos .typo button { padding: 0 12px; }
