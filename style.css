@@ -1376,3 +1376,70 @@ dialog.settling { transition: transform .2s ease-out; }
 /* 直す画面は両わきが狭いので、ことばを短い幅で折って、ボタンを横に並べる */
 #edit-typos:not(.many) .typo p { flex-basis: 110px; }
 #edit-typos .typo button { padding: 0 12px; }
+
+/* ---------- 本日のトピック ---------- */
+svg.mark { flex: none; width: 15px; height: 15px; fill: var(--ring); stroke: none; }
+/* 日付の上の1行。書いていない日も同じ高さで残し、日を変えても週の並びがずれないようにする */
+#topic { display: flex; align-items: center; gap: 7px; width: 100%; height: 38px; padding: 8px 16px 0; font-size: 17px; font-weight: 600; text-align: left; position: relative; }
+#topic::after { content: ""; position: absolute; inset: 0 0 -3px; }
+#topic span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#topic.long { font-size: 15px; letter-spacing: -.01em; }
+#topic.none { font-size: 14px; font-weight: 400; color: var(--sub); }
+#topic.none .mark { fill: none; stroke: currentColor; stroke-width: 1.8; }
+#topic-form + .bar { padding-top: 0; }
+.month-view #topic { display: none; }
+.month-view #topic-form + .bar { padding-top: 8px; }
+#topic-form { padding: 8px 12px 10px; border-bottom: 1px solid var(--line); }
+#topic-form .row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 5px 0 12px; border: 2px solid var(--ring); border-radius: 13px; background: var(--card); }
+#topic-text { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; font-size: 17px; outline: none; }
+#topic-form [type=submit] { flex: none; min-height: 38px; padding: 0 14px; border-radius: 9px; background: var(--sun); color: var(--sun-ink); font-size: 14px; font-weight: 600; }
+#topic-from { margin: 10px 4px 0; font-size: 12.5px; color: var(--sub); }
+#topic-picks { display: grid; gap: 6px; max-height: 162px; margin-top: 6px; overflow-y: auto; overscroll-behavior: contain; }
+#topic-picks:empty { display: none; }
+#topic-picks button { min-height: 44px; padding: 6px 13px; border-radius: 12px; background: var(--fill); font-size: 15px; text-align: left; overflow-wrap: anywhere; }
+/* 書いている間は、ほかの所を畳む。日記を書いている間は、直前の日記が見えるように、トピックの行を畳む */
+.kb #app:has(#topic-text:focus) :is(.weekdays, #weeks, #view-toggle, #month-shape, #month-make, #composer),
+.kb #app:has(#composer:focus-within) #topic { display: none; }
+@media (max-height: 640px) {
+  #app:has(#topic-text:focus) :is(.weekdays, #weeks, #view-toggle, #month-shape, #month-make, #composer),
+  #app:has(#composer:focus-within) #topic { display: none; }
+}
+.kb #app:has(#composer:focus-within) .bar { padding-top: 8px; }
+@media (max-height: 640px) { #app:has(#composer:focus-within) .bar { padding-top: 8px; } }
+@media (max-height: 400px) { #topic-picks { max-height: 116px; } }
+
+/* 書く欄の「トピックにする」 */
+#draft-topic { padding: 0 2px; }
+#draft-topic button { flex: none; min-height: 40px; border-radius: 12px; background: var(--fill); color: var(--sub); }
+#draft-topic #draft-topic-on { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 12px; }
+#draft-topic b { flex: none; font-weight: 600; font-size: 13px; }
+#draft-topic span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+#draft-topic .mark { fill: none; stroke: currentColor; stroke-width: 1.8; }
+#draft-topic [aria-pressed=true] { background: var(--soft); color: var(--gold-ink); }
+#draft-topic [aria-pressed=true] span { color: var(--ink); font-weight: 600; }
+#draft-topic [aria-pressed=true] .mark { fill: var(--ring); stroke: none; }
+
+/* カレンダー・一覧・つなげて見る */
+.topic-line { display: flex; gap: 7px; font-size: 17px; line-height: 1.5; font-weight: 600; }
+.topic-line .mark { margin-top: calc(.75em - 7.5px); }
+.topic-line span { min-width: 0; overflow-wrap: anywhere; }
+.topic-card { display: block; width: 100%; margin-bottom: 14px; padding: 11px 16px 12px; border-radius: 16px; background: var(--card); box-shadow: var(--shade); text-align: left; }
+.topic-card small, .topic-top small { display: block; margin-bottom: 2px; font-size: 12.5px; color: var(--sub); }
+.month-view .day > .mark { position: absolute; top: 0; left: calc(50% + 13px); width: 14px; height: 14px; z-index: 2; pointer-events: none; }
+.month-view .day.face > .mark { stroke: #fff; stroke-width: 2.6; paint-order: stroke; overflow: visible; }
+.day { -webkit-touch-callout: none; }
+.day.held b { outline: 2.5px solid var(--ring); outline-offset: 1px; }
+.day-row .topic-line { font-size: 16.5px; line-height: 1.45; }
+.day-row.has-topic .gist { -webkit-line-clamp: 1; font-size: 14px; color: var(--sub); }
+#copying-text > .topic-top { margin-bottom: 12px; padding: 11px 15px 13px; border-radius: 14px; background: var(--soft); text-indent: 0; }
+#copying-text > .topic-top small { min-width: 0; margin: 0 0 2px; font-size: 12.5px; text-align: left; }
+#copying-text > .topic-top .topic-line { font-size: 1.08em; }
+.tag.topic { background: var(--soft); color: var(--gold-ink); }
+#day-pop { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(300px, calc(100vw - 20px)); padding: 11px 15px 13px; border: 0; border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 10px 32px rgb(40 30 12 / .28); overflow: visible; }
+#day-pop small { display: block; font-size: 12.5px; color: var(--sub); }
+#day-pop .topic-line { margin-top: 3px; text-wrap: balance; }
+#day-pop p { margin-top: 3px; font-size: 15px; line-height: 1.5; color: var(--sub); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#day-pop button { display: block; min-height: 44px; margin: 0 0 -8px; font-size: 15px; font-weight: 600; color: var(--gold-ink); }
+#day-pop::after { content: ""; position: absolute; left: calc(var(--tip) - 7px); bottom: -7px; width: 14px; height: 14px; background: var(--card); transform: rotate(45deg); box-shadow: 1px 1px 0 var(--line); }
+#day-pop.below::after { bottom: auto; top: -7px; box-shadow: -1px -1px 0 var(--line); }
+:root[data-face=mincho] :is(#topic span, .topic-line, #topic-text) { font-family: var(--mincho); }

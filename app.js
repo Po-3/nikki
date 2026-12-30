@@ -18,6 +18,7 @@ import { openTowns, townOf, findTowns, guessTowns, townsNamed, weatherBox, SOURC
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
 import { photoZoom, pullToClose, floatGrip, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
+import { headlines } from "./topic.js";
 import { findTours, readTour } from "./tours.js";
 import { makeZip, readZip } from "./zip.js";
 import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
@@ -27,6 +28,7 @@ const DRAFT_KEY = "nikki-draft";
 const DRAFT_PHOTOS_KEY = "nikki-draft-photos";
 const DRAFT_WHEN_KEY = "nikki-draft-when";
 const DRAFT_STAR_KEY = "nikki-draft-star";
+const DRAFT_TOPIC_KEY = "nikki-draft-topic";
 const DRAFT_LOST_KEY = "nikki-draft-lost";
 const EDIT_KEY = "nikki-edit";
 
@@ -35,6 +37,7 @@ let trips = [];            // まとめ { id, title, start, end, cover: 表紙�
 let spots = [];            // 場所の名前。登録したものと、日記から自動で見つけたもの（形は spots.js を参照）
 let savedSpots = [];       // そのうち保存してあるもの。「場所ではない」としたものも入っている
 let skips = [];            // 打ち間違いの提案で「無視する」を押した言葉 { id, word: 見せる言葉, core: 見分けるための前後2文字までの所, updatedAt }
+let topics = [];           // 本日のトピック { id: 日付, text, updatedAt }。1日に1つ。書いていない日は無い
 let selected = todayKey(); // 表示している日
 let lastToday = selected; // 「今日」として見ていた日。日付が変わったことに気づくために使う
 let loaded = false;        // 保存してある日記を読み終えたか
@@ -73,6 +76,7 @@ function faceOf(key) {
 function dayButton(key, written, onPick, withPhoto) {
   const b = el("button", "day");
   b.type = "button";
+  b.dataset.key = key;
   const has = written.has(key);
   b.classList.toggle("has", has);
   b.classList.toggle("today", key === todayKey());
@@ -91,11 +95,12 @@ function dayButton(key, written, onPick, withPhoto) {
     b.classList.toggle("trip-start", !tripsOn(addDays(key, -1)).length);
     b.classList.toggle("trip-end", !tripsOn(addDays(key, 1)).length);
   }
-  b.setAttribute("aria-label", [formatDate(key), has && "日記あり", ...around.map((t) => t.title)].filter(Boolean).join(" "));
+  b.setAttribute("aria-label", [formatDate(key), has && "日記あり", ...around.map((t) => t.title), topicOf(key) && `トピック「${topicOf(key)}」`].filter(Boolean).join(" "));
   b.classList.toggle("future", key > todayKey());
   b.append(el("b", "", fromKey(key).getDate()), el("i"));
   const face = withPhoto && faceOf(key);
   if (face) { b.classList.add("face"); b.querySelector("b").prepend(thumbImage(face)); }
+  if (withPhoto && topicOf(key)) b.insertAdjacentHTML("beforeend", TOPIC_MARK);
   b.addEventListener("click", () => onPick(key));
   return b;
 }
@@ -127,6 +132,7 @@ function monthCells(key, written, onPick) {
 
 /** 上の日付の並び。前後の週（月）も左右に置いて、めくれるようにする */
 function renderWeeks() {
+  hideDayPop();
   const written = writtenDays();
   if (!monthView || monthList) ranging = null;
   renderRange();
@@ -413,6 +419,7 @@ function renderTimeline(addedId) {
   if (!loaded && !entries.length) return $("timeline").replaceChildren(el("p", "empty waiting", "日記を開いています…"));
   if (monthView && monthList) return renderMonthList();
   const chips = tripsOn(selected).slice(1).map(tripChip); // 1つめの旅は、日付の下に出る
+  if (monthView && topicOf(selected)) chips.unshift(topicCard(selected)); // カレンダーでは、日付の上ではなく、その日の日記の上に出す
   const ask = monthView ? [] : tourCard();
   const list = entries.filter((e) => e.date === selected).sort(inOrder);
   if (newestFirst) list.reverse();
@@ -467,6 +474,7 @@ function draw(addedId) {
   $("date").replaceChildren(...(monthView ? [`${fromKey(selected).getFullYear()}年${fromKey(selected).getMonth() + 1}月`] : [...(year ? [el("small", "", year)] : []), day]));
   $("day-note").replaceChildren(...dayNote());
   $("go-today").hidden = today;
+  renderTopic();
   // 書いていない日と、1か月の一覧（どの日のことか分からない）では見えなくする。場所は空けておき、日を変えても見出しがずれないようにする
   $("open-copying").disabled = (monthView && monthList) || !entries.some((e) => e.date === selected);
   $("open-copying").setAttribute("aria-label", `日記をつなげて見る${monthView ? `（${dayText(selected)}）` : ""}`);
@@ -484,6 +492,166 @@ function hello() {
   if (tripsOn(selected).length) return `${dayNumber(tripsOn(selected)[0].start, selected)}日目、どんな感じ？`;
   return h < 10 ? "おはよう。今朝はどう？" : h < 18 ? "いま、どんな感じ？" : "今日はどんな日だった？";
 }
+
+/* ---------- 本日のトピック ---------- */
+
+const TOPIC_MARK = $("topic").querySelector("svg").outerHTML;
+const topicOf = (key) => topics.find((t) => t.id === key)?.text ?? "";
+const topicName = (key) => (key === todayKey() ? "本日のトピック" : `${monthDay(key)}のトピック`);
+function topicLine(text) {
+  const line = el("strong", "topic-line");
+  line.innerHTML = TOPIC_MARK;
+  line.append(el("span", "", text));
+  return line;
+}
+function topicCard(key) {
+  const card = button("topic-card", `${topicName(key)}「${topicOf(key)}」を直す`, () => editTopic(key));
+  card.append(el("small", "", topicName(key)), topicLine(topicOf(key)));
+  return card;
+}
+
+let topicDay = ""; // 書いている・直しているトピックの日。書いていなければ空
+function renderTopic() {
+  const text = topicOf(selected), b = $("topic");
+  b.hidden = !!topicDay;
+  b.classList.toggle("none", !text);
+  b.classList.toggle("long", [...text].length > 18); // 少し小さくして、1行に収まる分を増やす
+  b.querySelector("span").textContent = text || `＋ ${selected === todayKey() ? "本日" : "この日"}のトピック`;
+  b.setAttribute("aria-label", `${topicName(selected)}${text ? `「${text}」を直す` : "を書く"}`);
+}
+
+/** その場で書く。その日の日記から選んで、短く直してもよい */
+function editTopic(key) {
+  hideDayPop();
+  if (topicDay && topicDay !== key) saveTopic(topicDay, $("topic-text").value); // ほかの日を書いている途中だったとき
+  if (document.querySelector("dialog[open]")) goToDay(key);
+  else if (key !== selected) select(key);
+  topicDay = key;
+  const box = $("topic-text");
+  box.value = topicOf(key);
+  box.placeholder = topicName(key);
+  box.setAttribute("aria-label", topicName(key));
+  const list = entries.filter((e) => e.date === key).sort(inOrder);
+  const picks = headlines(list.map((e) => e.text).join("\n"), { limit: 8 }); // その日の全部から、トピックらしい順に
+  $("topic-from").textContent = `${key === todayKey() ? "今日" : "この日"}の日記から選ぶ`;
+  $("topic-from").hidden = !picks.length;
+  $("topic-picks").replaceChildren(...picks.map((text) => {
+    const b = button("", "", () => { box.value = text; box.focus(); box.setSelectionRange(text.length, text.length); });
+    b.textContent = text;
+    keepKeyboard(b);
+    return b;
+  }));
+  $("topic-form").hidden = false;
+  document.body.classList.add("topic-on");
+  renderTopic();
+  $("topic-picks").scrollTop = 0;
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+/** 書いたものを残す。空にしたら、トピックの無い日に戻す */
+async function saveTopic(key, words) {
+  const text = words.replace(/\s+/g, " ").trim(), before = topics.find((t) => t.id === key);
+  if (text === (before?.text ?? "")) return true;
+  const next = { id: key, text, updatedAt: stamp(before) };
+  if (!(await attempt(() => (text ? db.put("topics", next) : db.remove("topics", key))))) return false;
+  topics = text ? merge(topics, [next]) : topics.filter((t) => t.id !== key);
+  refresh();
+  if (!text) toast("トピックを消しました", "元に戻す", async () => {
+    const back = revived(before);
+    if (!(await attempt(() => db.put("topics", back)))) return;
+    topics = merge(topics, [back]);
+    refresh();
+  });
+  return true;
+}
+/** 欄を閉じる。ほかの所を押して離れたときも、書いた分は残す。残せなかったときは、書いたものが消えないように開いたままにする */
+async function closeTopic(keep = true) {
+  const key = topicDay;
+  if (!key || (keep && !(await saveTopic(key, $("topic-text").value))) || topicDay !== key) return;
+  topicDay = "";
+  $("topic-form").hidden = true;
+  document.body.classList.remove("topic-on");
+  renderTopic();
+}
+$("topic").addEventListener("click", () => editTopic(selected));
+$("topic-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (composing) await settleWords();
+  await closeTopic();
+  $("topic-text").blur();
+});
+keepKeyboard($("topic-form").querySelector("[type=submit]"));
+$("topic-text").addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); closeTopic(false); } });
+// 離れてすぐは、変換中の字がまだ決まっていないことがある（iPhone）。少し待って、戻っていなければ残す
+$("topic-form").addEventListener("focusout", (e) => {
+  if ($("topic-form").contains(e.relatedTarget)) return;
+  setTimeout(() => { if (!document.hasFocus() || !$("topic-form").contains(document.activeElement)) closeTopic(); }, 120);
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden && topicDay) saveTopic(topicDay, $("topic-text").value); }); // そのままアプリが終わっても残るように
+
+/* 書いている文を、送るときにトピックにも入れる。同じことを2回書かなくて済むように。文は端末の中だけで縮める（topic.js） */
+let draftTopic = ""; // トピックにすると決めた1行。空なら、しない
+/** 書き足して候補が変わったら、選んでいたものを残し、無くなっていたら、いちばんよさそうなものにする */
+const pickedLine = (text) => { const list = headlines(text); return list.includes(draftTopic) ? draftTopic : list[0] ?? ""; };
+function showDraftTopic() {
+  const list = when && !folded && !nearby && !typos.length ? headlines($("draft").value) : [];
+  const box = $("draft-topic"), was = box.hidden;
+  box.hidden = !list.length;
+  if (list.length) {
+    if (draftTopic) draftTopic = pickedLine($("draft").value);
+    const b = $("draft-topic-on");
+    b.setAttribute("aria-pressed", !!draftTopic);
+    b.querySelector("b").textContent = draftTopic ? "トピック" : topicOf(draftPlace().date) ? "トピックを替える" : "トピックにする";
+    b.querySelector("span").textContent = draftTopic || list[0];
+    $("draft-topic-next").hidden = !draftTopic || list.length < 2;
+  }
+  if (was !== box.hidden) fitDraft();
+}
+$("draft-topic-on").addEventListener("click", () => { draftTopic = draftTopic ? "" : headlines($("draft").value)[0] ?? ""; showDraftTopic(); keepDraft(); });
+$("draft-topic-next").addEventListener("click", () => {
+  const list = headlines($("draft").value);
+  draftTopic = list[(list.indexOf(draftTopic) + 1) % list.length] ?? "";
+  showDraftTopic();
+  keepDraft();
+});
+
+/* 日付の長押しで、その日のトピックを吹き出しに出す */
+let popKey = null; // Android の「戻る」で閉じるため
+function hideDayPop() {
+  const pop = $("day-pop");
+  if (pop.matches(":popover-open")) pop.hidePopover();
+  document.querySelector("#track .held")?.classList.remove("held");
+  popKey?.destroy();
+  popKey = null;
+}
+function showDayPop(day) {
+  if (ranging) return;
+  hideDayPop();
+  const key = day.dataset.key, pop = $("day-pop"), text = topicOf(key);
+  const list = entries.filter((e) => e.date === key).sort(inOrder);
+  pop.setAttribute("aria-label", topicName(key));
+  pop.replaceChildren(el("small", "", `${dayText(key)}${list.length ? `・${amount(list)}` : ""}`));
+  if (text) pop.append(topicLine(text));
+  else {
+    const write = button("", `${topicName(key)}を書く`, () => editTopic(key));
+    write.textContent = "＋ トピックを書く";
+    pop.append(el("p", "", textsOf(list)[0] ?? (list.length ? `写真${photoCount(list)}枚` : key > todayKey() ? "これからの日です" : "この日の日記はありません")), write);
+  }
+  day.classList.add("held");
+  pop.showPopover();
+  const at = day.getBoundingClientRect(), app = $("app").getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const left = Math.max(app.left + 10, Math.min(app.right - w - 10, at.left + at.width / 2 - w / 2));
+  const below = at.top - h - 10 < app.top + 4; // 上に入らないときは、下に出す
+  pop.classList.toggle("below", below);
+  pop.style.left = `${left}px`;
+  pop.style.top = `${below ? at.bottom + 9 : at.top - h - 9}px`;
+  pop.style.setProperty("--tip", `${at.left + at.width / 2 - left}px`);
+  if ("CloseWatcher" in self) { popKey = new CloseWatcher(); popKey.onclose = () => { popKey = null; hideDayPop(); }; }
+}
+onHold("#track .day", showDayPop);
+document.addEventListener("pointerdown", (e) => { if (!$("day-pop").contains(e.target)) hideDayPop(); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideDayPop(); });
+window.addEventListener("resize", hideDayPop);
 
 let atEnd = false, sizeSeen = 0; // いちばん下を見ているか・そのとき測った高さ
 /** 今日を開いたら、いま書いたばかりの所（いちばん下）を見せる。前の日を読むときは朝から */
@@ -818,7 +986,7 @@ function setDraftStar(on) {
   $("draft-star").setAttribute("aria-pressed", on);
 }
 /** 写真を選んでいる間は、欄が閉じても星を残す */
-const dropDraftStar = () => { if (draftStar && draftEmpty() && !choosing && !nearby && !$("sorter").open) setDraftStar(false); };
+const dropDraftStar = () => { if ((draftStar || draftTopic) && draftEmpty() && !choosing && !nearby && !$("sorter").open) { setDraftStar(false); draftTopic = ""; } };
 const clockNow = () => ({ day: todayKey(), time: nowTime(), at: Date.now(), on: selected }); // on は、開いていた日
 
 /** 今日を開いたまま日付が変わっていたら、今日へ進めて true を返す（ほかの日を見ていたときはそのまま） */
@@ -891,6 +1059,7 @@ function renderWhen(fold = false) {
   $("draft-more").setAttribute("aria-label", `書きかけの続きを書く${draftStar ? "（お気に入り）" : ""}`);
   showWay();
   showAmounts();
+  showDraftTopic();
   if (!when) return;
   const { date, time } = draftPlace();
   const apart = date !== selected, d = fromKey(date);
@@ -1086,6 +1255,7 @@ function keepDraft() {
     localStorage.setItem(DRAFT_KEY, $("draft").value);
     localStorage.setItem(DRAFT_PHOTOS_KEY, JSON.stringify(draftPhotos.list));
     localStorage.setItem(DRAFT_WHEN_KEY, JSON.stringify(draftEmpty() ? null : when));
+    localStorage.setItem(DRAFT_TOPIC_KEY, draftEmpty() ? "" : draftTopic);
     localStorage.setItem(DRAFT_STAR_KEY, draftStar && !draftEmpty() ? "1" : "");
   } catch { /* 下書きは残せなくても書ける */ }
 }
@@ -1114,10 +1284,11 @@ for (const type of ["touchend", "mousedown"]) $("composer").addEventListener(typ
   if (usingDraft() && e.cancelable && !e.target.closest("button, input, textarea, label")) e.preventDefault();
 }, { passive: false });
 $("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keepDraft(); });
+keepKeyboard($("draft-topic-on"), $("draft-topic-next"));
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
 // 書いている所に💩を入れ、キーボードは閉じずに、続きを書けるようにする
 let composing = false; // かな漢字の変換中か
-for (const box of [$("draft"), $("edit-text")]) {
+for (const box of [$("draft"), $("edit-text"), $("topic-text")]) {
   box.addEventListener("compositionstart", () => { composing = true; });
   box.addEventListener("compositionend", () => { composing = false; });
 }
@@ -1367,12 +1538,16 @@ $("composer").addEventListener("submit", async (e) => {
   const place = draftPlace(), taken = when?.taken?.time === place.time;
   const did = made.filter((f) => tagged.text.includes(f.to)).map((f) => ({ ...f, done: true }));
   const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos: framed(tagged.text, photos), ...(draftStar && { star: true }), ...(did.length && { fixes: did }), createdAt: now, updatedAt: now };
+  const line = draftTopic && pickedLine(tagged.text), topicWas = topics.find((t) => t.id === entry.date);
+  const topic = line && line !== topicWas?.text && { id: entry.date, text: line, updatedAt: stamp(topicWas) };
   const refill = (words) => { $("draft").value = words; draftGuard.start(words); };
   refill(""); // 残し終えるのを待つ間に打った字が、前の文の続きにならないように、先に空ける
-  const ok = await attempt(() => db.putAll({ entries: [entry], spots: added }));
+  const ok = await attempt(() => db.putAll({ entries: [entry], spots: added, ...(topic && { topics: [topic] }) }));
   sending = false;
   if (!ok) { refill(raw + $("draft").value); fitDraft(); keepDraft(); return; }
   entries.push(entry);
+  if (topic) topics = merge(topics, [topic]);
+  draftTopic = "";
   closeNearby();
   dropTakenToast();
   typos = [];
@@ -1390,6 +1565,7 @@ $("composer").addEventListener("submit", async (e) => {
   render(entry.id);
   if (syncState.phase === "on" && navigator.onLine === false) toast("圏外なので、この端末に保存しました。つながったら送ります");
   announceSpots(entry, added);
+  if (topic && !added.length) toast("トピックに入れました", "直す", () => editTopic(topic.id), topicWas && ["元に戻す", () => saveTopic(topic.id, topicWas.text)]);
   const see = entry.date !== selected && ["見る", () => goToDay(entry.date)];
   if (taken) toast(takenText(place, "記録しました"), ...(see || []));
   else if (see) toast(`${formatDate(entry.date)} ${entry.time} に入れました`, ...see);
@@ -3409,6 +3585,7 @@ function renderCopying() {
     return row;
   }), ...spentPart(list), ...poopPart(list));
   $("copying-text").prepend(...weatherFor(copyDay, trips.toSorted((a, b) => a.start.localeCompare(b.start)).find((t) => t.start <= copyDay && copyDay <= t.end)));
+  if (topicOf(copyDay)) { const top = el("section", "topic-top"); top.append(el("small", "", topicName(copyDay)), topicLine(topicOf(copyDay))); $("copying-text").prepend(top); }
   $("copying-text").append(...weatherCredit());
   $("copying-prev").disabled = !copyBeside(-1);
   $("copying-next").disabled = !copyBeside(1);
@@ -3830,7 +4007,9 @@ for (const b of $("month-shape").children) b.addEventListener("click", () => {
 
 function renderMonthList() {
   const month = selected.slice(0, 7);
-  const days = [...Map.groupBy(entries.filter((e) => e.date.startsWith(month)).sort(inOrder), (e) => e.date)].reverse();
+  const byDay = Map.groupBy(entries.filter((e) => e.date.startsWith(month)).sort(inOrder), (e) => e.date);
+  for (const t of topics) if (t.id.startsWith(month) && !byDay.has(t.id)) byDay.set(t.id, []); // トピックだけの日も並べる
+  const days = [...byDay].sort(([a], [b]) => b.localeCompare(a));
   $("timeline").replaceChildren(...(days.length ? days.map(([d, list]) => {
     const b = button("day-row", "", () => goToDay(d));
     const trip = tripsOn(d)[0];
@@ -3839,7 +4018,10 @@ function renderMonthList() {
     when.append(el("b", "", fromKey(d).getDate()), el("small", "", WEEKDAYS[fromKey(d).getDay()]));
     if (list.some((e) => e.star)) when.append(el("i", "star-mark", "★"));
     const about = el("span", "about");
-    about.append(el("span", "gist", textsOf(list).join(" ／ ") || `写真${photoCount(list)}枚`),
+    const topic = topicOf(d), gist = textsOf(list).join(" ／ ") || (photoCount(list) ? `写真${photoCount(list)}枚` : "");
+    if (topic) about.append(topicLine(topic));
+    b.classList.toggle("has-topic", !!topic);
+    about.append(...(gist ? [el("span", "gist", gist)] : []),
       el("small", "", [trip && `${trip.title} ${dayNumber(trip.start, d)}日目`, amount(list)].filter(Boolean).join("・")));
     b.append(when, about);
     const face = faceOf(d);
@@ -4421,9 +4603,10 @@ function renderSearch() {
   const found = all.filter((e) => (!searchYear || e.date.startsWith(searchYear)) && (!photosOnly || e.photos.length)).sort((a, b) => inOrder(b, a));
   const foundSpots = narrowed ? [] : spots.filter((s) => [s.name, ...s.aliases].some((n) => typed.length ? has(n) : matches(n, words)));
   const total = found.length;
+  const foundTopics = photosOnly ? [] : topics.filter((t) => (!searchYear || t.id.startsWith(searchYear)) && (!typed.length || has(t.text)) && days.every(([, on]) => on(t.id))).sort((a, b) => b.id.localeCompare(a.id));
   const kept = (e) => (!searchYear || e.date.startsWith(searchYear)) && (!photosOnly || e.photos.length) && days.every(([, on]) => on(e.date));
   const guessed = likely.map((g) => ({ ...g, days: g.days.filter(kept) })).filter((g) => g.days.length);
-  $("search-count").textContent = guessed.length ? "" : !total ? (foundTrips.length + foundSpots.length ? "" : "見つかりませんでした。")
+  $("search-count").textContent = guessed.length ? "" : !total ? (foundTrips.length + foundSpots.length + foundTopics.length ? "" : "見つかりませんでした。")
     : `日記${total.toLocaleString()}件`;
   // labels: [種類, 文字]。種類は diary / trip / in-trip / spot
   const row = (labels, note, text, onClick) => {
@@ -4472,8 +4655,9 @@ function renderSearch() {
     ...(guesses.length && jump.childElementCount ? [jump] : []),
     ...(guesses.length ? [headline(`${pref.pref}にありそうな所`, `候補 ${guessed.length}件`), ...guesses, headline(`「${pref.short}」と書いてある日記`, total ? `一致 ${total.toLocaleString()}件` : "ありません")] : []),
     ...(!guesses.length && jump.childElementCount ? [jump] : []),
+    ...(foundTopics.length ? [headline("トピック", `${foundTopics.length}件`), ...foundTopics.slice(0, 10).map((t) => row([["topic", "トピック"]], el("span", "", formatDate(t.id)), t.text, () => { keepWord(); goToDay(t.id); })), ...(total ? [headline("日記", `${total.toLocaleString()}件`)] : [])] : []),
     ...rows(found.slice(0, resultLimit)),
-    ...(total + guessed.length + foundTrips.length + foundSpots.length ? [] : nothingFound(words, typed, narrowed)));
+    ...(total + guessed.length + foundTrips.length + foundSpots.length + foundTopics.length ? [] : nothingFound(words, typed, narrowed)));
   if (total <= resultLimit) return;
   // 下に近づいたら続きを足す。止まって見えたときのために、押せるボタンにもしておく
   const more = button("text wide", "", () => {
@@ -4761,10 +4945,10 @@ $("backup-page").addEventListener("close", () => { if (readyBackup) { readyBacku
 
 $("export").addEventListener("click", async () => {
   if (readyBackup) return giveBackup();
-  if (!entries.length && !trips.length) return toast("まだ日記がありません。");
+  if (!entries.length && !trips.length && !topics.length) return toast("まだ日記がありません。");
   $("export").disabled = true;
   try {
-    const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots: savedSpots, skips, look: { layout, newestFirst } }, null, 2);
+    const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots: savedSpots, skips, topics, look: { layout, newestFirst } }, null, 2);
     const files = [{ name: "nikki.json", blob: new Blob([json]) }];
     let missing = 0, small = 0, offline = false;
     const photos = backupPhotos(entries, trips);
@@ -4856,7 +5040,7 @@ $("import-file").addEventListener("change", (e) => {
 
 async function importBackup(file) {
   const fresh = !entries.length; // 日記がまだ無い端末なら、引き継ぎとして見た目も移す
-  let zip, newEntries, newTrips, newSpots, newSkips, look, nFixes = 0, odd = 0;
+  let zip, newEntries, newTrips, newSpots, newSkips, newTopics, look, nFixes = 0, odd = 0;
   try {
     zip = await readZip(file);
     const data = JSON.parse(new TextDecoder().decode(await zip.get("nikki.json")()));
@@ -4875,6 +5059,8 @@ async function importBackup(file) {
       .map(({ id, name, aliases, excluded, again, hidden, pref, updatedAt }) => ({ id, name, aliases, excluded, ...(Array.isArray(again) && again.length && { again: again.filter((x) => typeof x === "string") }), ...(hidden === true && { hidden }), ...(PREFS.includes(pref) && { pref }), updatedAt }));
     newSkips = newerThan(skips, (Array.isArray(data.skips) ? data.skips : []).filter((x) => x && typeof x.word === "string" && x.word && typeof x.core === "string" && x.core && x.id === `skip:${x.core}` && Number.isFinite(x.updatedAt)))
       .map(({ id, word, core, updatedAt }) => ({ id, word, core, updatedAt }));
+    newTopics = newerThan(topics, (Array.isArray(data.topics) ? data.topics : []).filter((x) => x && isDateKey(x.id) && typeof x.text === "string" && x.text.trim() && Number.isFinite(x.updatedAt)))
+      .map(({ id, text, updatedAt }) => ({ id, text, updatedAt }));
     // 打ち間違いの候補 [{ id: 日記, from, to }]。前に出したもの、無視した所、もう直っているものは足さない
     for (const [id, list] of Map.groupBy(Array.isArray(data.fixes) ? data.fixes.filter(isFix) : [], (f) => f.id)) {
       const incoming = newEntries.find((x) => x.id === id);
@@ -4893,17 +5079,18 @@ async function importBackup(file) {
   try { await bringIn(); } finally { $("import").disabled = false; }
 
   async function bringIn() {
-    const nothingNew = !newEntries.length && !newTrips.length && !newSpots.length && !newSkips.length;
+    const nothingNew = !newEntries.length && !newTrips.length && !newSpots.length && !newSkips.length && !newTopics.length;
     // 同期したあとの端末に無いものは、消したものかもしれない。控えから戻すときは「いま戻した」ことにして、消した知らせに負けないようにする
     if (hasSynced() || await db.getSync("synced")) { // 共有から開いたときは、まだ同期が始まっていない
       const back = (current, list) => { const known = new Set(current.map((x) => x.id)); return list.map((x) => (known.has(x.id) ? x : revived(x))); };
-      [newEntries, newTrips, newSpots, newSkips] = [back(entries, newEntries), back(trips, newTrips), back(savedSpots, newSpots), back(skips, newSkips)];
+      [newEntries, newTrips, newSpots, newSkips, newTopics] = [back(entries, newEntries), back(trips, newTrips), back(savedSpots, newSpots), back(skips, newSkips), back(topics, newTopics)];
     }
     // 日記を先に入れる。写真の途中で空きが無くなったり、壊れた写真があったりしても、文は残るように
-    if (!nothingNew && !(await attempt(() => db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots, skips: newSkips })))) return;
+    if (!nothingNew && !(await attempt(() => db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots, skips: newSkips, topics: newTopics })))) return;
     entries = merge(entries, newEntries);
     trips = merge(trips, newTrips);
     skips = merge(skips, newSkips);
+    topics = merge(topics, newTopics);
     setSpots(merge(savedSpots, newSpots));
     if (!nothingNew) refresh(); // 写真を入れ終わるのを待たずに、文を読めるようにする
     if (zip.size > 100) toast("写真を入れています。このまま少しお待ちください。");
@@ -5031,7 +5218,7 @@ function leaveDraft(height) {
   if (window.visualViewport.height < height - 50 || document.hidden) return;
   lowest = window.visualViewport.height;
   const box = document.activeElement;
-  if (matchMedia("(pointer: coarse)").matches && $("composer").contains(box)) box.blur();
+  if (matchMedia("(pointer: coarse)").matches && ($("composer").contains(box) || box === $("topic-text"))) box.blur();
   setTimeout(tidyDraft, 80); // すでに離れていて、広いまま残っているとき
 }
 function fitViewport() {
@@ -5134,7 +5321,7 @@ function showWeek() {
     }
     readAt = at;
   }, { passive: true });
-  head.addEventListener("focusin", (e) => { if (!bar.contains(e.target)) showWeek(); }); // キーボードで週の並びへ移ったとき
+  head.addEventListener("focusin", (e) => { if (!bar.contains(e.target) && !e.target.closest("#topic, #topic-form")) showWeek(); }); // キーボードで週の並びへ移ったとき
 })();
 
 /* ---------- 起動 ---------- */
@@ -5155,15 +5342,16 @@ async function renew() {
 
 async function load() {
   try {
-    let e, t, s, k, count;
+    let e, t, s, k, p, count;
     do { // 読んでいる間に書いたものが、古い一覧に置き換わって消えたように見えないように
       count = db.writeCount();
-      [e, t, s, k] = await Promise.all([db.getEntries(), db.getAll("trips"), db.getAll("spots"), db.getAll("skips")]);
+      [e, t, s, k, p] = await Promise.all([db.getEntries(), db.getAll("trips"), db.getAll("spots"), db.getAll("skips"), db.getAll("topics")]);
     } while (count !== db.writeCount());
     entries = e.map((x) => ({ photos: [], ...x }));
     trips = t;
     savedSpots = s;
     skips = k;
+    topics = p;
     spotsFrom = null;
     const first = !loaded;
     loaded = true;
@@ -5194,6 +5382,7 @@ tellUpdated();
 try {
   $("draft").value = localStorage.getItem(DRAFT_KEY) ?? "";
   setDraftStar(localStorage.getItem(DRAFT_STAR_KEY) === "1");
+  draftTopic = localStorage.getItem(DRAFT_TOPIC_KEY) ?? "";
   when = JSON.parse(localStorage.getItem(DRAFT_WHEN_KEY)); // 下の set が下書きを書き直すので、先に読む
   if (when && when.on === when.day && when.day < todayKey()) when.on = todayKey(); // 開いたまま日付が変わったとき（followToday）と同じにする
   draftPhotos.set(JSON.parse(localStorage.getItem(DRAFT_PHOTOS_KEY)) ?? []);

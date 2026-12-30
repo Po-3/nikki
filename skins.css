@@ -525,3 +525,14 @@
 
 /* 💩の量の「量なし」。地の色が茶色の仲間だと、ほかの段と見分けにくいので、しま模様にする */
 :root:is([data-skin=memo], [data-skin=mixi]) .poop .amount-none { background: repeating-linear-gradient(45deg, var(--rail-dot) 0 1.5px, transparent 1.5px 5px); }
+
+/* 本日のトピック。上の帯に色が付いている着せ替えでは、しおりの色を帯に合わせる */
+:root[data-skin=line] :is(#topic, .day) > .mark { fill: #fff; }
+:root[data-skin=line] .day.face > .mark { stroke: rgb(0 0 0 / .55); }
+:root[data-skin=memo] :is(#topic, .day) > .mark { fill: #f3d886; }
+:root[data-skin=memo] .day.face > .mark { stroke: rgb(60 35 10 / .8); }
+:root[data-skin=mixi] #topic > .mark { fill: currentColor; }
+:root:is([data-skin=line], [data-skin=memo], [data-skin=mixi]) #topic.none > .mark { fill: none; }
+:root[data-skin=memo] #topic span { text-shadow: 0 -1px 0 rgb(0 0 0 / .55); }
+:root[data-skin=memo] #topic-form :is(.row, #topic-picks) { --ink: #33280f; --sub: #6a5723; --fill: #f1e7a9; color: var(--ink); }
+:root[data-skin=memo][data-theme=dark] #topic-form :is(.row, #topic-picks) { --ink: #efe5bb; --sub: #bfb07a; --fill: #454029; }
