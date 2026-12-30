@@ -113,6 +113,9 @@
   .past-card:not(.big) img { order: 2; width: 64px; height: 64px; border-radius: 14px; }
   .past-card:not(.big) small { color: var(--sub); font-weight: 400; font-size: 12px; margin-bottom: 3px; }
   .past-card:not(.big) p { width: max-content; max-width: 100%; padding: 8px 14px; border-radius: 4px 18px 18px; background: var(--card); font-size: var(--words); -webkit-line-clamp: 2; }
+  .strip h3 button { color: var(--ink); }
+  :is(#timeline, .days) .entry .time .fav { color: #5c3b00; }
+  &[data-theme=dark] :is(#timeline, .days) .entry .time .fav { color: var(--ring); }
   .pager small { color: var(--sub); }
   .pager .prev span::before, .pager .next span::after { color: inherit; }
   :is(#draft, #draft-more) { border-radius: 22px; }

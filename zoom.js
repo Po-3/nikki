@@ -98,6 +98,7 @@ export function floatGrip(sheet) {
   const grip = document.createElement("div");
   grip.className = "grip";
   grip.popover = "manual";
+  grip.addEventListener("click", () => sheet.close()); // 払えないとき（片手・補助の道具）は、押しても閉じる
   sheet.append(grip);
   // 開くたびに出し直す（あとから出した物が前に来るので、画面より後に出す）
   new MutationObserver(() => { grip.hidePopover(); if (sheet.open) grip.showPopover(); }).observe(sheet, { attributeFilter: ["open"] });
@@ -256,7 +257,7 @@ export function sideTurn(box, sign, { usable, name, go }) {
   box.addEventListener("touchstart", (e) => {
     stop();
     const { clientX: x, clientY: y } = e.touches[0];
-    if (timer || e.touches.length > 1 || !usable() || x < EDGE || x > innerWidth - EDGE || inSideways(e.target, box)) { if (!timer) box.style.transform = ""; return; }
+    if (timer || e.touches.length > 1 || !usable(e.target) || x < EDGE || x > innerWidth - EDGE || inSideways(e.target, box)) { if (!timer) box.style.transform = ""; return; }
     from = { x, y };
     trail = [];
     names = {};

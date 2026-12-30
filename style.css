@@ -946,12 +946,12 @@ mark { padding: 1px 0; }
 ::highlight(sought) { background-color: var(--sun); color: var(--sun-ink); }
 
 /* ---------- 指の操作 ---------- */
-:is(#turn-sign, #copying-sign) { position: absolute; z-index: 4; padding: 10px 14px; border-radius: 20px; background: var(--card); color: var(--sub); box-shadow: 0 2px 10px rgb(40 35 28 / .2); font-size: 15px; font-weight: 600; translate: 0 -50%; pointer-events: none; }
-:is(#turn-sign, #copying-sign).before { left: 10px; }
-:is(#turn-sign, #copying-sign).before::before { content: "‹ "; }
-:is(#turn-sign, #copying-sign).after { right: 10px; }
-:is(#turn-sign, #copying-sign).after::after { content: " ›"; }
-:is(#turn-sign, #copying-sign).ready { background: var(--sun); color: var(--sun-ink); }
+:is(#turn-sign, #copying-sign, #sameday-sign, #year-sign, #month-sign) { position: absolute; z-index: 4; padding: 10px 14px; border-radius: 20px; background: var(--card); color: var(--sub); box-shadow: 0 2px 10px rgb(40 35 28 / .2); font-size: 15px; font-weight: 600; translate: 0 -50%; pointer-events: none; }
+:is(#turn-sign, #copying-sign, #sameday-sign, #year-sign, #month-sign).before { left: 10px; }
+:is(#turn-sign, #copying-sign, #sameday-sign, #year-sign, #month-sign).before::before { content: "‹ "; }
+:is(#turn-sign, #copying-sign, #sameday-sign, #year-sign, #month-sign).after { right: 10px; }
+:is(#turn-sign, #copying-sign, #sameday-sign, #year-sign, #month-sign).after::after { content: " ›"; }
+:is(#turn-sign, #copying-sign, #sameday-sign, #year-sign, #month-sign).ready { background: var(--sun); color: var(--sun-ink); }
 /* 下へ払って閉じられることが分かる、つまみ */
 :is(.tall:not(#sorter), #month) > .sheet-head::before { content: ""; position: absolute; top: 5px; left: calc(50% - 18px); width: 36px; height: 4px; border-radius: 2px; background: currentColor; opacity: .22; }
 /* つまみのまわりの、透明なつかみ所（zoom.js の floatGrip）。幅は、両わきのボタンにかからない分だけ */
@@ -1225,3 +1225,105 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 .near small { flex: none; max-width: 45%; font-size: 12px; text-align: right; color: var(--gold-ink); }
 #draft-nearby .near-more { font-weight: 600; text-align: center; }
 #draft-nearby > small { display: block; padding: 8px 14px 10px; font-size: 11px; line-height: 1.4; color: var(--gold-ink); }
+
+/* 出費：日・週・月・年 */
+.money .spans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; padding: 3px; border-radius: 12px; background: var(--fill); }
+#copying-text .money .spans button { min-height: 44px; border-radius: 9px; background: none; color: var(--ink); font-size: 15px; text-align: center; }
+#copying-text .money .spans [aria-pressed=true] { background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .12); font-weight: 700; }
+:root[data-theme=dark] #copying-text .money .spans [aria-pressed=true] { background: color-mix(in srgb, var(--fill), #fff 16%); }
+.money .span-head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; }
+.money .span-head h3 { justify-content: center; text-align: center; }
+#copying-text .money .step { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: none; color: var(--ink); }
+#copying-text .money .step:disabled { opacity: .25; }
+.money > .span-sum { display: flex; justify-content: center; align-items: baseline; gap: 10px; margin: 0 0 10px; font-size: .9em; color: var(--sub); }
+.money .span-sum b { font-size: 1.75em; color: var(--ink); }
+:is(.money, .trip-spent) h4.part { margin: 18px 0 2px; padding: 0 4px; background: none; font-size: 14px; font-weight: 600; color: var(--sub); }
+.yen-rows { display: grid; }
+.yen-rows > *, #copying-text .yen-rows > button { display: grid; grid-template-columns: 5.6em minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 44px; padding: 4px; border-radius: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); text-align: left; font-size: 15px; }
+.yen-rows > div { min-height: 38px !important; border-bottom: 0 !important; }
+.yen-rows span { white-space: nowrap; }
+.yen-rows b { min-width: 5em; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yen-rows .yen-bar { display: block; height: 8px; border-radius: 4px; overflow: hidden; }
+.yen-rows .yen-bar i { display: block; height: 100%; border-radius: 4px; background: var(--ring); }
+.yen-rows :disabled :is(span, b) { color: var(--sub); font-weight: 400; }
+.yen-rows .on > span { font-weight: 700; }
+.yen-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; font-size: 12px; line-height: 16px; color: var(--sub); }
+#copying-text .yen-month button { display: flex; flex-direction: column; align-items: center; justify-content: space-between; height: 50px; padding: 4px 0 6px; border-radius: 9px; background: var(--soft); color: var(--ink); }
+#copying-text .yen-month button:disabled { background: color-mix(in srgb, var(--fill), var(--card) 45%); color: var(--sub); }
+#copying-text .yen-month .on { box-shadow: inset 0 0 0 2px var(--ring); }
+.yen-month b { font-size: 11px; letter-spacing: -.02em; font-weight: 600; }
+.trip-spent { margin: 10px 0 6px; padding: 0 14px; border-radius: 14px; background: var(--card); }
+.trip-spent summary { display: flex; align-items: center; gap: 10px; min-height: 50px; cursor: pointer; list-style: none; font-size: 15px; }
+.trip-spent summary::-webkit-details-marker { display: none; }
+.trip-spent summary b { margin-left: auto; font-size: 18px; font-variant-numeric: tabular-nums; }
+.trip-spent summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 4px 0 2px; border: solid var(--sub); border-width: 0 2px 2px 0; rotate: 45deg; }
+.trip-spent[open] summary::after { margin-top: 4px; rotate: 225deg; }
+.trip-spent[open] { padding-bottom: 10px; }
+.trip-spent .yen-rows > * { width: 100%; grid-template-columns: 7em minmax(0, 1fr) auto; }
+.money h3.title { margin-bottom: 8px; }
+/* 最近消した日記 */
+.gone-note { padding: 8px 4px 4px; font-size: 14px; color: var(--sub); }
+.gone { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); }
+.gone img { flex: none; width: 52px; height: 52px; border-radius: 10px; object-fit: cover; }
+.gone div { flex: 1; min-width: 0; }
+.gone p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.gone small { display: block; font-size: 13px; color: var(--sub); }
+.gone button { flex: none; min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--soft); color: var(--gold-ink); font-weight: 600; }
+#gone-list .none, #results .tip { padding: 12px 4px; font-size: 15px; color: var(--sub); }
+#photos-panel .photo-years { margin-top: 0; }
+#search-count:not(:empty) + #results > .year:first-child { padding-top: 4px; }
+/* 読みにくかった色 */
+.day.future b { opacity: 1; font-weight: 400; }
+#copying-text > .done { opacity: .62; }
+.day-row .star-mark, #stars-panel i.fav { color: color-mix(in srgb, var(--ring), var(--ink) 45%); }
+
+/* 下から出る画面の閉じ方をそろえる。指で使う端末では、つまみを下げる・押すで閉じるので、「‹」「×」は描かない（読み上げと、キーボードの操作には残す） */
+@media (hover: none) and (pointer: coarse) {
+  .tall:not(#sorter) > .sheet-head > .icon[data-close] { clip-path: inset(50%); pointer-events: none; }
+  #copying > .sheet-head > .icon[data-close] { position: absolute; }
+}
+:is(.tall:not(#sorter), #month) > .sheet-head::before, .sheet-head.bar::before { width: 40px; height: 5px; left: calc(50% - 20px); opacity: .34; }
+.sheet-head.bar { position: sticky; top: -14px; z-index: 3; flex: none; height: 26px; min-height: 0; padding: 0; margin: -14px -14px 2px; background: var(--card); cursor: pointer; }
+.sheet-head.bar::before { content: ""; position: absolute; top: 8px; border-radius: 3px; background: currentColor; }
+dialog.settling { transition: transform .2s ease-out; }
+:is(#sameday, #year, #month) { overflow-x: hidden; }
+#copying .grip { left: calc(50% - 50px); width: 100px; }
+#copying .sheet-head #to-money { margin-right: auto; }
+#copying .sheet-head #to-poop { margin-left: auto; font-size: 20px; }
+#copying .sheet-head .head-text[hidden] { display: block; visibility: hidden; }
+
+#copying-text > .uncopied { display: flex; align-items: center; gap: 8px; margin: 0 -20px 10px; padding: 0 20px; overflow-x: auto; scrollbar-width: none; text-indent: 0; font-size: 13px; color: var(--sub); white-space: nowrap; }
+#copying-text > .uncopied button { flex: none; min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--soft); color: var(--gold-ink); font-size: 14px; }
+#copying-text > .uncopied small { min-width: 0; margin: 0 0 0 6px; font-size: 12px; color: inherit; }
+#copying-text .money .text.wide { display: block; width: 100%; min-height: 44px; margin-top: 10px; border-radius: 22px; background: var(--fill); color: var(--ink); font-size: 15px; }
+
+/* その日の天気。旅先とふだんの場所を、上下にそろえて並べる */
+.weather { display: grid; gap: 2px; margin: 0 0 12px; padding: 8px 14px; border-radius: 14px; background: var(--card); font-size: 14px; line-height: 1.4; }
+#copying-text > .weather { margin: 0 0 14px; padding: 8px 14px; background: var(--fill); text-indent: 0; cursor: default; }
+:is(.weather, #copying-text > .weather) > button { display: grid; width: 100%; height: auto; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; line-height: 1.4; text-align: left; color: inherit; grid-template-columns: minmax(3em, 1fr) auto auto; gap: 14px; align-items: center; min-height: 30px; }
+.weather .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.weather .parts { display: flex; gap: 10px; color: var(--sub); font-size: 12px; }
+.weather .parts span { display: flex; align-items: center; gap: 2px; }
+.weather svg { width: 22px; height: 22px; stroke-width: 1.7; color: var(--ink); }
+.weather .sun svg, .weather .part svg { color: #c27a00; } /* お日さまの色は、着せ替えに関係なく同じにする */
+:root[data-theme=dark] .weather :is(.sun, .part) svg { color: #f2c25c; }
+.weather .rain svg, .weather .snow svg { color: #3f78b5; }
+:root[data-theme=dark] .weather :is(.rain, .snow) svg { color: #8bbcf0; }
+.weather .heat { min-width: 5.2em; text-align: right; color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.weather .heat b { color: var(--ink); font-size: 1.12em; }
+.trip-day + .weather { margin: 2px 0 14px; }
+#draft-often button { background: var(--fill); color: var(--ink); }
+/* ほかの日を見ながら書いていて、入る日の日付が出ているとき。狭い画面では「いま」を外して、「↑」まで1段に収める（時刻は、押せば直せる） */
+@media (max-width: 411px) { #draft-when.apart #when-now { display: none; } }
+.weather .none .heat { color: var(--sub); font-size: 13px; }
+:is(.weather-ask, #copying-text > .weather-ask) { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; margin: 0 0 14px; padding: 0 14px; border-radius: 14px; background: var(--fill); color: var(--ink); font-size: 14px; text-indent: 0; }
+.weather-ask small { font-size: 13px; color: var(--gold-ink); }
+.trip-day + .weather-ask { background: var(--card); margin: 2px 0 14px; }
+#copying-text > .weather-ask { height: auto; font-weight: 400; }
+.credit { margin: 18px 0 6px; font-size: 12px; text-align: center; text-indent: 0; color: var(--sub); }
+.credit a { display: inline-block; padding: 8px 4px; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+#town-query { display: block; width: 100%; flex: none; margin: 8px 0 6px; }
+#town-list .now { flex: none; padding: 4px 12px; border-radius: 14px; background: var(--soft); color: var(--gold-ink); font-size: 13px; font-weight: 600; }
+#town-list .off { color: var(--sub); font-size: 15px; }
+#town-list .none { padding: 12px 4px; text-align: left; font-size: 15px; color: var(--sub); }
+#gone-clear { display: block; margin: 14px auto 0; color: var(--danger); }

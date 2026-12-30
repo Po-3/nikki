@@ -15,11 +15,12 @@ function fill(bar, part, warn = false) {
 async function renderLocal() {
   const { count, bytes, small } = await usage();
   $("storage-brief").textContent = `この端末：${size(bytes)}（上限${limitMB()}MB）`;
-  $("storage-state").textContent = `写真${count}枚・${size(bytes)}` + (small ? `\nうち${small}枚は、大きい版をクラウドだけに置いています` : "");
+  $("storage-state").textContent = `写真${count}枚・${size(bytes)}` + (small ? `\nうち${small}枚は、大きい版をクラウドだけに置いています` : "")
+    + (state.fullLost ? `\n${state.fullLost}枚は、大きい版がクラウドにも見つかりません。写真の入った控えを読み込むと戻せます` : "");
   fill($("storage-bar"), bytes / limitBytes());
   for (const b of $("limits").children) b.setAttribute("aria-pressed", Number(b.dataset.mb) === limitMB());
   $("limit-note").textContent = state.phase === "on"
-    ? "上限を超えたら、長く見ていない写真から、大きい版をこの端末から外します。外すのは、クラウドにあると確かめた写真だけです。一覧には今までどおり出て、押すと取り寄せます。"
+    ? "上限を超えたら、長く見ていない写真から、大きい版をこの端末から外します。外すのは、クラウドにあると確かめた写真だけで、この30日に入れた写真は外しません。一覧には今までどおり出て、押すと取り寄せます。"
     : "同期を使っていないので、上限を超えても写真は外しません。同期を始めると、この上限が働きます。";
 }
 

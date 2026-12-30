@@ -140,7 +140,7 @@ export function findTypos(text, entries, spots = [], learned = []) {
     found.push({ at: x.from, from: text.slice(x.from, x.to), to: text.slice(x.from, cutFrom) + put + text.slice(cutTo, x.to) });
     if (found.length === MOST) break;
   }
-  return found.sort((x, y) => x.at - y.at).map(({ from, to }) => ({ from, to }));
+  return found.sort((x, y) => x.at - y.at);
 }
 
 /** 空白の有無や、半角と全角の空白の違いだけか。書き方の好みなので、打ち間違いとは言わない */
@@ -170,8 +170,8 @@ function coreFix({ from, to }) {
 export const coreOf = (f) => coreFix(f).from;
 
 /** 直した記録として残す形。短い直しは、ほかの言葉の中の同じ文字と取り違えないように、文の前後の文字も付けて3文字以上にする */
-export function wide({ from, to }, text) {
-  const at = text.indexOf(from), plain = (c) => c !== undefined && /[\p{L}\p{N}ー]/u.test(c);
+export function wide({ from, to }, text, at = text.indexOf(from)) {
+  const plain = (c) => c !== undefined && /[\p{L}\p{N}ー]/u.test(c);
   let a = at, b = at + from.length;
   while (at >= 0 && b - a < 3 && (plain(text[a - 1]) || plain(text[b]))) { if (plain(text[a - 1])) a--; else b++; }
   return at < 0 ? { from, to } : { from: text.slice(a, b), to: text.slice(a, at) + to + text.slice(at + from.length, b) };
@@ -188,8 +188,7 @@ export function isSameFix(text, g, f) {
 }
 
 /** その候補の直す所が、無視した所（coreOf）に入っているか */
-export function isSkipped(text, { from, to }, cores) {
-  const at = text.indexOf(from);
+export function isSkipped(text, { from, to, at = text.indexOf(from) }, cores) {
   if (at < 0) return false;
   const [a, b] = changedPart(from, to).map((n) => n + at);
   return cores.some((w) => {

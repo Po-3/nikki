@@ -10,7 +10,12 @@ export const toWords = (query) => normalize(query).split(/\s+/).filter(Boolean);
 export const matches = (text, words) => { const t = normalize(text); return words.every((w) => t.includes(w)); };
 
 /** 「2025年」「12月25日」「2025年12月」「2025/12/25」「12/25」のような語なら、その日かどうかを答える関数を返す。日付でなければ null */
-export function dateWord(w) {
+export function dateWord(w, now = new Date()) {
+  const [thisYear, thisMonth] = [now.getFullYear(), now.getMonth()];
+  const back = { 今年: 0, 去年: 1, 昨年: 1, 一昨年: 2, おととし: 2 }[w], months = { 今月: 0, 先月: 1 }[w];
+  if (back !== undefined) return (key) => Number(key.slice(0, 4)) === thisYear - back;
+  if (months !== undefined) { const d = new Date(thisYear, thisMonth - months, 1); return (key) => Number(key.slice(0, 4)) === d.getFullYear() && Number(key.slice(5, 7)) === d.getMonth() + 1; }
+  w = w.replace(/\([日月火水木金土](?:曜日?)?\)$/, "").replace(/^(\d{4})\.(\d{1,2})(?:\.(\d{1,2}))?$/, (_, y, m, d) => [y, m, d].filter(Boolean).join("/")); // 「12月25日(木)」「2025.12.25」
   const m = /^(\d{4})年$/.exec(w) ?? /^(?:(\d{4})年)?(\d{1,2})月(?:(\d{1,2})日)?$/.exec(w) ?? /^(\d{4})[/-](\d{1,2})(?:[/-](\d{1,2}))?$/.exec(w) ?? /^()(\d{1,2})\/(\d{1,2})$/.exec(w);
   if (!m) return null;
   const [y, mo, d] = [m[1], m[2], m[3]].map((x) => (x ? Number(x) : null));

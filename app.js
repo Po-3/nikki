@@ -1,5 +1,5 @@
 import * as db from "./db.js";
-import { hasSynced, fetchFull } from "./sync.js";
+import { hasSynced, fetchFull, recheckCloud } from "./sync.js";
 import { readMoney, GENRES } from "./money.js";
 import { readPoop, readAmount, sayDay, AMOUNTS, POOP } from "./poop.js";
 import { startSyncUi, renderSync } from "./syncui.js";
@@ -14,6 +14,7 @@ import { isChain } from "./places.js";
 import { locate, findNearby, farText, REACH } from "./nearby.js";
 import { open as openPlaces } from "./branches.js";
 import { urlsIn, brief, ownWords, aboutLink, movieImage, movieTitle } from "./links.js";
+import { openTowns, townOf, findTowns, guessTowns, townsNamed, weatherBox, SOURCE as WEATHER_SOURCE } from "./weather.js";
 import { PREFS, prefWord, areasIn, guessPref, isLodging, lodgingWord } from "./areas.js";
 import { photoZoom, pullToClose, floatGrip, pinchSteps, sideTurn } from "./zoom.js";
 import { onHold } from "./hold.js";
@@ -478,17 +479,22 @@ function hello() {
   return h < 10 ? "おはよう。今朝はどう？" : h < 18 ? "いま、どんな感じ？" : "今日はどんな日だった？";
 }
 
+let atEnd = false, sizeSeen = 0; // いちばん下を見ているか・そのとき測った高さ
 /** 今日を開いたら、いま書いたばかりの所（いちばん下）を見せる。前の日を読むときは朝から */
 function toLatest() {
   const box = $("timeline");
   showWeek();
-  box.scrollTop = selected === todayKey() && !newestFirst && !monthView ? box.scrollHeight : 0;
+  atEnd = selected === todayKey() && !newestFirst && !monthView; // 開いた直後は、高さがまだ決まっておらず scroll では分からない
+  box.scrollTop = atEnd ? box.scrollHeight : 0;
 }
 
-let atEnd = false;
-$("timeline").addEventListener("scroll", (e) => { atEnd = e.target.scrollTop + e.target.clientHeight >= e.target.scrollHeight - 24; }, { passive: true });
+$("timeline").addEventListener("scroll", (e) => {
+  // 高さが変わった直後にも scroll が来る。それで「終わりから離れた」と決めると、キーボードが出たときに直前の日記が隠れる
+  if (e.target.clientHeight !== sizeSeen) return;
+  atEnd = e.target.scrollTop + e.target.clientHeight >= e.target.scrollHeight - 24;
+}, { passive: true });
 // キーボードが出て狭くなっても、終わり（最後に書いた日記）を見せたままにする。新しい順のときは、書き始めに上を見せる
-new ResizeObserver(() => { if (atEnd && !newestFirst) $("timeline").scrollTop = $("timeline").scrollHeight; }).observe($("timeline"));
+new ResizeObserver(() => { sizeSeen = $("timeline").clientHeight; if (atEnd && !newestFirst) $("timeline").scrollTop = $("timeline").scrollHeight; }).observe($("timeline"));
 
 /** 開いているまとめの画面も含めて描き直す */
 function refresh() {
@@ -527,11 +533,18 @@ new ResizeObserver(() => document.documentElement.style.setProperty("--composer"
 let toastTimer;
 let toastShown = false;
 
+const opened = new Set(); // 開いている画面を、開いた順に
+const noteOpen = (list) => { for (const { target: d } of list) { opened.delete(d); if (d.open) opened.add(d); } };
+const openWatch = new MutationObserver(noteOpen);
+for (const d of document.querySelectorAll("dialog")) openWatch.observe(d, { attributeFilter: ["open"] });
+/** いちばん手前の画面。HTML での並びは、重なりの順とは限らない（「1年をふりかえる」の上に「まとめ」が開く） */
+const frontPage = () => { noteOpen(openWatch.takeRecords()); return [...opened].at(-1); };
+
 // 画面（dialog）が開いている間は、その外にあるボタンは押せない。いちばん手前の画面の中へ移してから出す
 function hostToast() {
   const box = $("toast");
   if (box.matches(":popover-open")) box.hidePopover();
-  ([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body).append(box);
+  (frontPage() ?? document.body).append(box);
   box.showPopover();
 }
 
@@ -636,17 +649,20 @@ async function addPhotosTo(tray, files) {
   addingPhotos++;
   fitDraft();
   let unreadable = 0;
-  for (const file of files) {
-    try {
-      const photo = await addPhoto(file);
-      tray.set([...tray.list, photo]);
-    } catch (err) {
-      if (err.name === "UnreadablePhoto") { unreadable++; continue; }
-      saveFailed(err);
-      break;
+  const id = editingId, gone = () => tray === editPhotos && (editingId !== id || !$("editor").open); // 読み込む間に閉じたり、別の日記を開いたりしたか
+  try {
+    for (const file of files) {
+      try {
+        const photo = await addPhoto(file);
+        if (gone()) break;
+        tray.set([...tray.list, photo]);
+      } catch (err) {
+        if (err?.name === "UnreadablePhoto") { unreadable++; continue; }
+        saveFailed(err);
+        break;
+      }
     }
-  }
-  addingPhotos--;
+  } finally { addingPhotos--; }
   fitDraft();
   if (unreadable) toast(`${unreadable}枚は、この端末では読み込めない形式でした。`);
 }
@@ -656,8 +672,13 @@ let viewerWatch = null;
 let viewerAt = null; // めくって、開いたのとは別の写真を見ているとき、その id
 const resetZoom = photoZoom($("viewer-track"));
 pullToClose($("viewer"), $("viewer-track"));
-for (const d of document.querySelectorAll("dialog.tall:not(#sorter), #month, #editor")) pullToClose(d, d, true);
-for (const d of document.querySelectorAll("dialog.tall:not(#sorter, #search, #copying)")) floatGrip(d); // 「さがす」と「つなげて見る」は、見出しが一覧の外にあるので要らない
+// 見出しの無い小さな画面にも、同じつまみを付ける
+for (const id of ["trip-editor", "spot-editor", "editor", "resume", "spent-sheet", "photo-menu"]) { const bar = el("div", "sheet-head bar"); bar.addEventListener("click", () => $(id).close()); $(id).prepend(bar); }
+// 下から出る画面は、どれも下へ払って閉じる。写真を分ける画面だけは、入れる途中の写真があるので、ボタンで決めてもらう
+for (const d of document.querySelectorAll("dialog:not(#viewer, #sorter)")) pullToClose(d, d, true);
+for (const d of document.querySelectorAll("dialog.tall:not(#sorter, #search)")) floatGrip(d); // 「さがす」は、見出しがことばの欄なので要らない
+// 上に見えている暗い所を押しても閉じる
+for (const d of document.querySelectorAll("dialog:not(#viewer, #sorter, #resume)")) d.addEventListener("click", (e) => { if (e.target === d && e.clientY && e.clientY < d.getBoundingClientRect().top) d.close(); });
 
 /** 同じ画面に並んでいる日記の写真を、上から順に [[日記, 何枚目], …]。1件の中だけで行き止まりにしないため */
 function photosAround(b) {
@@ -808,8 +829,8 @@ function draftPlace() {
   const w = when ?? clockNow();
   const chosen = w.picked ?? leadingTime($("draft").value);
   if (w.taken) return { date: w.taken.date, time: chosen ?? w.taken.time };
-  const time = chosen ?? w.time;
-  if (selected !== todayKey()) return { date: selected, time };
+  const time = chosen ?? w.time, on = w.on ?? selected; // 書いたあとで別の日を開いて読んでいても、書き始めた日に入れる
+  if (on !== todayKey()) return { date: on, time };
   // 日付が変わったあとの夜中に「23:50 到着」と書いたら、前の日の夜のこと
   if (chosen && nowTime() < "04:00" && chosen >= "18:00") return { date: addDays(todayKey(), -1), time };
   // 書いている途中で日付が変わったときは、いまより先の時刻なら、書き始めた日のこと
@@ -853,11 +874,13 @@ function renderWhen(fold = false) {
   showAmounts();
   if (!when) return;
   const { date, time } = draftPlace();
-  $("draft-date").textContent = date === selected ? "" : formatDate(date);
+  const apart = date !== selected, d = fromKey(date);
+  $("draft-date").textContent = !apart ? "" : `${date.slice(0, 4) === selected.slice(0, 4) ? "" : `${d.getFullYear()}/`}${d.getMonth() + 1}/${d.getDate()}(${WEEKDAYS[d.getDay()]})`; // 1段に収まるように、短い形で
   if (document.activeElement !== $("draft-time")) $("draft-time").value = time; // 打っている途中の数字は書き換えない
   const other = otherTime();
   const label = !other ? "いま" : `${other.now ? "いま" : "文の"} ${other.time}`;
-  $("draft-when").classList.toggle("two", !!other);
+  $("draft-when").classList.toggle("two", !!other || apart);
+  $("draft-when").classList.toggle("apart", apart);
   $("when-now").textContent = label;
   $("when-now").setAttribute("aria-label", other ? `${label} の時刻にする` : "いまの時刻にする");
   $("when-now").hidden = !other && date === selected && time === nowTime(); // 押しても変わらない間は出さない
@@ -1073,8 +1096,25 @@ $("draft-star").addEventListener("click", () => { setDraftStar(!draftStar); keep
 $("add-photo").addEventListener("click", () => { startWriting(); pickPhotos(draftPhotos); });
 // 書いている所に💩を入れ、キーボードは閉じずに、続きを書けるようにする
 let composing = false; // かな漢字の変換中か
-$("draft").addEventListener("compositionstart", () => { composing = true; });
-$("draft").addEventListener("compositionend", () => { composing = false; });
+for (const box of [$("draft"), $("edit-text")]) {
+  box.addEventListener("compositionstart", () => { composing = true; });
+  box.addEventListener("compositionend", () => { composing = false; });
+}
+/**
+ * 変換中のまま文を書き替えると、iPhone ではキーボードの控えとずれて、続きの文字が入らなくなる。いったん離れて確定させる。
+ * 離れると、iPhone は自分で欄へ戻してから確定する。かかる時間はまちまちなので、確定の知らせが来るまで待つ（戻らないときは、こちらで戻す）
+ */
+async function settleWords() {
+  if (!composing) return false;
+  const box = document.activeElement, pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  let over = false;
+  const settled = new Promise((r) => box.addEventListener("compositionend", () => { over = true; r(); }, { once: true }));
+  box.blur();
+  await pause(40);
+  if (!over) { box.focus(); await Promise.race([settled, pause(300)]); await pause(0); }
+  composing = false;
+  return true;
+}
 const putPoop = () => putWords(POOP);
 function putWords(words) {
   const t = $("draft");
@@ -1083,12 +1123,7 @@ function putWords(words) {
   t.dispatchEvent(new Event("input", { bubbles: true }));
   enterDraft(at);
 }
-$("add-poop").addEventListener("click", () => {
-  if (!composing) return putPoop();
-  // 変換中のまま文を書き替えると、iPhone ではキーボードの控えとずれて、続きの文字が消える。いったん離れて確定させ、すぐ戻る（同じ瞬間に戻ると確定しない）
-  $("draft").blur();
-  setTimeout(putPoop, 40);
-});
+$("add-poop").addEventListener("click", async () => { await settleWords(); putPoop(); });
 
 /** 💩を入れた直後だけ、量の候補を出す。選ばずに、そのまま書き続けてもよい */
 $("draft-amount").append(...[1, 2, 3, 0].map((a) => {
@@ -1137,8 +1172,9 @@ function drawNearby(say, ...rows) {
   nearbyDrawn = performance.now();
   fitDraft();
 }
-function takeNearby(name) {
+async function takeNearby(name) {
   if (performance.now() - nearbyDrawn < 350) return; // 並びが変わった直後は、別の店を押してしまうので受け付けない
+  await settleWords();
   const t = $("draft");
   t.setRangeText(name, t.selectionStart, t.selectionEnd, "end");
   const at = t.selectionEnd;
@@ -1206,6 +1242,7 @@ function ignored() {
   if (e !== entries || n !== entries.length || s !== skips) ignoredFrom = [entries, entries.length, skips, [...new Set([...skips.map((x) => x.core), ...entries.flatMap((x) => (x.fixes ?? []).filter((f) => f.kept).map(typoCheck.coreOf))])]];
   return ignoredFrom[3];
 }
+const APPLE = /Apple/.test(navigator.vendor ?? "");
 const learned = () => entries.flatMap((e) => (e.fixes ?? []).filter((f) => !f.kept).map((f) => (f.done ? f : typoCheck.wide(f, e.text))));
 /** その言葉を、送る前にも「なおし」にも、もう出さない */
 async function ignoreWord(f) {
@@ -1248,12 +1285,27 @@ function settleTypos(note) {
   fitDraft();
   keepDraft();
 }
-function fixTypo(f) {
-  const t = $("draft"), at = t.value.indexOf(f.from);
+/** 文の中の、まだ無視していない打ち間違い。調べられないときは無いことにして、そのまま送る */
+function typosIn(text) {
+  let found = [];
+  try { found = typoCheck.findTypos(text, entries, savedSpots.filter((s) => !s.hidden).flatMap((s) => [s.name, ...s.aliases]), learned()); } catch (err) { console.error(err); }
+  const words = found.length ? ignored() : [];
+  return found.filter((f) => !typoCheck.isSkipped(text, f, words));
+}
+/** 見つけた所。「まだたくさんある、最高だた」の「だた」のように、同じ文字が正しい言葉の中にもあるので、先頭から探さない。候補を出したあとに書き足していれば、いちばん近い所 */
+function placeOfTypo(f, text) {
+  let best = -1;
+  for (let i = text.indexOf(f.from); i >= 0; i = text.indexOf(f.from, i + 1)) if (best < 0 || Math.abs(i - f.at) < Math.abs(best - f.at)) best = i;
+  return best;
+}
+async function fixTypo(f) {
+  await settleWords();
+  const t = $("draft"), at = placeOfTypo(f, t.value);
   if (at < 0) return;
-  made.push(typoCheck.wide(f, t.value));
+  made.push(typoCheck.wide(f, t.value, at));
   t.setRangeText(f.to, at, at + f.from.length, "end");
-  if (f.to.includes(f.from) || !t.value.includes(f.from)) typos = typos.filter((x) => x !== f); // 同じ間違いがもう1か所あれば、残しておく
+  const left = new Set(typos.filter((x) => x !== f).map((x) => x.from).concat(f.from));
+  typos = typosIn(t.value).filter((x) => left.has(x.from)); // 出していた候補の残りと、同じ間違いのもう1か所
   draftGuard.start(t.value, { forget: false });
   settleTypos("直しました。文を確かめて「↑」で送れます");
 }
@@ -1265,10 +1317,7 @@ function lookOver(raw) {
   if (typos.length && Date.now() - askedAt < 700) return false; // 続けて2回押したときに、読む前に送らない
   if (raw === lookedAt || !raw.trim()) return true;
   lookedAt = raw;
-  let found = [];
-  try { found = typoCheck.findTypos(raw, entries, savedSpots.filter((s) => !s.hidden).flatMap((s) => [s.name, ...s.aliases]), learned()); } catch (err) { console.error(err); } // 調べられないときは、そのまま送る
-  const words = found.length ? ignored() : [];
-  typos = found.filter((f) => !typoCheck.isSkipped(raw, f, words));
+  typos = typosIn(raw);
   if (!typos.length) return true;
   askedAt = Date.now();
   renderTypos();
@@ -1280,6 +1329,7 @@ function lookOver(raw) {
 let sending = false;
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (APPLE && await settleWords()) enterDraft(); // 確定せずに送っても、次の日記を続けて打てるように
   const raw = $("draft").value;
   const text = raw.trim();
   const photos = draftPhotos.list;
@@ -1293,23 +1343,22 @@ $("composer").addEventListener("submit", async (e) => {
   const place = draftPlace(), taken = when?.taken?.time === place.time;
   const did = made.filter((f) => tagged.text.includes(f.to)).map((f) => ({ ...f, done: true }));
   const entry = { id: newId(), date: place.date, ...chosenTime(place.time, tagged.text), text: tagged.text, photos: framed(tagged.text, photos), ...(draftStar && { star: true }), ...(did.length && { fixes: did }), createdAt: now, updatedAt: now };
+  const refill = (words) => { $("draft").value = words; draftGuard.start(words); };
+  refill(""); // 残し終えるのを待つ間に打った字が、前の文の続きにならないように、先に空ける
   const ok = await attempt(() => db.putAll({ entries: [entry], spots: added }));
   sending = false;
-  if (!ok) return;
+  if (!ok) { refill(raw + $("draft").value); fitDraft(); keepDraft(); return; }
   entries.push(entry);
   closeNearby();
   dropTakenToast();
-  if ($("draft").value === raw) { $("draft").value = ""; draftGuard.start(""); }
   typos = [];
   made = [];
   lookedAt = null;
   renderTypos();
   draftPhotos.set(draftPhotos.list.filter((p) => !photos.includes(p)));
-  if (draftEmpty()) {
-    waiting = usingDraft(); // キーボードが出ている間は、書く形のまま
-    when = waiting ? clockNow() : null;
-    setDraftStar(false);
-  }
+  waiting = draftEmpty() && usingDraft(); // キーボードが出ている間は、書く形のまま
+  when = waiting || !draftEmpty() ? clockNow() : null;
+  setDraftStar(false);
   renderWhen();
   fitDraft();
   keepDraft();
@@ -1331,7 +1380,6 @@ $("composer").addEventListener("submit", async (e) => {
 // 写真を長押し → 「メッセージに埋め込む」 → 入れたい日記を押す
 let held = null;    // メニューを出している写真 { photo, entry }（どちらも id）
 let picking = null; // 入れる先を選んでいるとき { photo, entry, host }。host は選べる画面
-const frontPage = () => [...document.querySelectorAll("dialog[open]")].at(-1);
 
 onHold(".entry .photos button", (b) => {
   const entry = entries.find((x) => x.id === b.closest(".entry").dataset.id);
@@ -1466,7 +1514,15 @@ let editBefore = "";
 let editWritten = null; // 本文の先頭にある時刻
 let editing = null; // 直している日記の、開いたときの内容。直している間にほかの端末で消されても、保存できるように
 
-function openEditor(entry) {
+function openEditor(entry, fresh = false) {
+  const kept = !fresh && keptEdit();
+  if (kept && kept.id === entry.id && [kept.text, kept.date].every((x) => typeof x === "string")) {
+    // 前に保存せず閉じた続きがあれば、そこから。元の文から始めたいときは、知らせのボタンで戻せる
+    resumeEdit(kept);
+    if (editState() !== editBefore) toast("前に直しかけた続きです", "元の文に戻す", () => { editFinished = true; dropEdit(); $("editor").close(); openEditor(entries.find((x) => x.id === entry.id) ?? entry, true); });
+    return;
+  }
+  editFinished = true; // 欄を入れ替える間に、前の直しかけの控えを消さない
   editingId = entry.id;
   editing = entry;
   $("edit-date").value = entry.date;
@@ -1487,7 +1543,7 @@ function openEditor(entry) {
 function keepEdit() {
   if (editFinished) return;
   try {
-    if (editState() === editBefore) localStorage.removeItem(EDIT_KEY);
+    if (editState() === editBefore) { if (keptEdit()?.id === editingId) dropEdit(); }
     else localStorage.setItem(EDIT_KEY, JSON.stringify({ id: editingId, date: $("edit-date").value, time: $("edit-time").value, text: $("edit-text").value, photos: editPhotos.list }));
   } catch { /* 控えられなくても直せる */ }
 }
@@ -1499,7 +1555,7 @@ for (const type of ["focus", "blur"]) $("edit-text").addEventListener(type, () =
 function resumeEdit(kept) {
   const entry = entries.find((x) => x.id === kept.id);
   if (!entry) return;
-  openEditor(entry);
+  openEditor(entry, true);
   $("edit-date").value = kept.date;
   $("edit-time").value = kept.time;
   $("edit-text").value = kept.text;
@@ -1571,7 +1627,7 @@ $("edit-form").addEventListener("submit", async (e) => {
 
 $("edit-delete").addEventListener("click", async () => {
   const entry = entries.find((x) => x.id === editingId);
-  if (!entry || !(await attempt(() => db.remove("entries", entry.id)))) return;
+  if (!entry || !(await attempt(async () => { await db.keepGone(entry); await db.remove("entries", entry.id); }))) return;
   entries = entries.filter((x) => x.id !== entry.id);
   editFinished = true;
   dropEdit();
@@ -1585,12 +1641,67 @@ $("edit-delete").addEventListener("click", async () => {
   });
 });
 
-$("edit-cancel").addEventListener("click", () => $("editor").close());
+/* ---------- 最近消した日記（この端末に30日） ---------- */
+
+const GONE_DAYS = 30;
+/** 消した日記（新しく消した順）。30日を過ぎたものと、もう戻っているものは除く */
+async function goneEntries() {
+  const alive = new Set(entries.map((e) => e.id)), all = await db.getAll("gone");
+  const old = all.filter((x) => alive.has(x.id) || Date.now() - x.at > GONE_DAYS * 86400000);
+  if (old.length) await db.dropGone(old.map((x) => x.id));
+  return all.filter((x) => !old.includes(x)).sort((a, b) => b.at - a.at);
+}
+async function renderGone() {
+  const list = await goneEntries();
+  $("gone-brief").textContent = list.length ? `${list.length}件・${GONE_DAYS}日のあいだ戻せます` : `消してから${GONE_DAYS}日のあいだ、戻せます`;
+  $("gone-list").replaceChildren(...(list.length ? list.map(({ entry, at }) => {
+    const row = el("div", "gone"), box = el("div"), rest = GONE_DAYS - Math.floor((Date.now() - at) / 86400000);
+    box.append(el("small", "", `${formatDate(entry.date)} ${timeOf(entry)}`), el("p", "", brief(entry.text) || `写真${entry.photos.length}枚`), el("small", "", `あと${rest}日`));
+    const b = button("", `${formatDate(entry.date)} ${timeOf(entry)}の日記を戻す`, async () => {
+      const back = revived(entry);
+      if (!(await attempt(() => db.put("entries", back)))) return;
+      entries = merge(entries, [back]);
+      refresh();
+      await renderGone();
+      toast(`${dayText(entry.date)}に戻しました`, "見る", () => goToDay(entry.date));
+    });
+    b.textContent = "戻す";
+    row.append(...(entry.photos.length ? [thumbImage(entry.photos[0])] : []), box, b);
+    return row;
+  }) : [el("p", "none", "最近消した日記はありません。")]));
+  $("gone-clear").hidden = !list.length;
+}
+$("gone-clear").addEventListener("click", async () => {
+  if (!confirm("最近消した日記を、この端末から完全に消します。元に戻せません。")) return;
+  const list = await db.getAll("gone");
+  if (await attempt(() => db.dropGone(list.map((x) => x.id)))) await renderGone();
+});
+$("open-gone").addEventListener("click", async () => { await renderGone(); $("gone-page").showModal(); });
+$("open-settings").addEventListener("click", () => renderGone().catch(console.error));
+
+/** 名前や期間を直している途中で閉じたら（下へ払う・Android の「戻る」）、続きに戻れるようにする */
+for (const [id, form] of [["trip-editor", "trip-form"], ["spot-editor", "spot-form"]]) {
+  const now = () => [...$(form).querySelectorAll("input")].map((x) => x.value).join("\n");
+  let before = "", done = false;
+  new MutationObserver(() => { if ($(id).open) { if (!done) before = now(); done = false; } }).observe($(id), { attributeFilter: ["open"] });
+  $(form).addEventListener("submit", () => { done = "saved"; });
+  $(form).querySelector(".danger").addEventListener("click", () => { done = "saved"; });
+  $(id).addEventListener("close", () => {
+    if (done === "saved" || now() === before) { done = false; return; }
+    toast("保存せずに閉じました", "編集に戻る", () => { done = "back"; $(id).showModal(); });
+  });
+}
+
+let quitting = false; // 「やめる」を押して閉じたか。払って閉じたときと違い、直しかけは取っておかない
+$("edit-cancel").addEventListener("click", () => { quitting = true; $("editor").close(); });
 
 // Android の「戻る」でうっかり閉じても、直しかけの内容に戻れるようにする
 $("editor").addEventListener("close", () => {
-  if (editFinished || editState() === editBefore) return dropEdit();
-  toast("保存せずに閉じました", "編集に戻る", () => $("editor").showModal());
+  const quit = quitting;
+  quitting = false;
+  if (editFinished || editState() === editBefore) { if (keptEdit()?.id === editingId) dropEdit(); return; }
+  if (quit) dropEdit();
+  toast("保存せずに閉じました", "編集に戻る", () => { $("editor").showModal(); keepEdit(); });
 });
 
 /* ---------- 離れた月へ飛ぶ（カレンダーの「〇年〇月」を押したとき） ---------- */
@@ -1632,11 +1743,13 @@ $("month").addEventListener("click", (e) => { if (e.target === $("month") && e.c
 
 /* ---------- まとめ（旅など、名前を付けた期間） ---------- */
 
+/** 何日間か。夜中（朝4時まで）に帰ったら、その日は前の日の続き */
+const tripLength = (t) => dayNumber(t.start, t.end) - (t.endTime && t.endTime < "04:00" && t.end > t.start ? 1 : 0);
 const rangeText = (t) => {
-  const days = dayNumber(t.start, t.end);
+  const days = tripLength(t);
   const year = (key) => `${key.slice(0, 4)}年`;
   const from = [year(t.start) + dayText(t.start), t.startTime].filter(Boolean).join(" ");
-  if (days === 1) return from + (t.endTime ? `〜${t.endTime}` : "");
+  if (t.start === t.end) return from + (t.endTime ? `〜${t.endTime}` : "");
   const to = (year(t.end) === year(t.start) ? "" : year(t.end)) + dayText(t.end); // 年をまたぐ旅だけ、終わりにも年を付ける
   return `${from}〜${[to, t.endTime].filter(Boolean).join(" ")}・${days}日間`;
 };
@@ -1734,7 +1847,7 @@ function renderTrips() {
     if (now) about.append(el("small", "now", `いま${dayNumber(t.start, todayKey())}日目`));
     const short = (k) => `${fromKey(k).getMonth() + 1}/${fromKey(k).getDate()}`;
     const when = el("small", "when", [...new Set([t.start, t.end])].map(short).join("〜"));
-    when.append(el("span", "length", `・${dayNumber(t.start, t.end)}日間`));
+    when.append(el("span", "length", `・${tripLength(t)}日間`));
     about.append(el("strong", "", t.title), when, el("small", "amount", amount(inside)));
     if (found?.hits.length) about.append(hitNote(found));
     row.append(about);
@@ -1828,11 +1941,15 @@ pinchSteps($("trips"), $("trip-list"), {
 /* すべての写真。月ごとに並べ、押すとその日記といっしょに見られる */
 const PHOTO_STEP = 150; // 一度に並べる枚数の目安（月の途中では切らない）。続きは「もっと前の写真」で足す
 let photoLimit = PHOTO_STEP;
+let photoYear = ""; // 選んでいる年。"" ならすべて
 function renderPhotos() {
   const words = unitWords();
-  const list = entries.filter((e) => e.photos.length && (!words.length || matches(e.text, words) || tripsOn(e.date).some((t) => matches(t.title, words)))).sort((a, b) => inOrder(b, a));
-  $("tab-photos").textContent = words.length ? `写真 ${photoCount(list)}枚` : "写真";
+  const every = entries.filter((e) => e.photos.length && (!words.length || matches(e.text, words) || tripsOn(e.date).some((t) => matches(t.title, words)))).sort((a, b) => inOrder(b, a));
+  $("tab-photos").textContent = words.length ? `写真 ${photoCount(every)}枚` : "写真";
   if ($("photos-panel").hidden) return; // 探しているときの枚数だけ出す
+  const years = [...Map.groupBy(every, (e) => e.date.slice(0, 4))];
+  if (!years.some(([y]) => y === photoYear)) photoYear = "";
+  const list = photoYear ? every.filter((e) => e.date.startsWith(photoYear)) : every;
   const months = [...Map.groupBy(list, (e) => e.date.slice(0, 7))];
   const run = list.flatMap((e) => e.photos.map((_, i) => [e, i]));
   let shown = 0, count = 0;
@@ -1853,7 +1970,17 @@ function renderPhotos() {
     more.textContent = "もっと前の写真";
     nodes.push(more);
   }
-  if (nodes.length && !words.length) nodes.unshift(...memoryCard());
+  if (nodes.length && !words.length && !photoYear) nodes.unshift(...memoryCard());
+  if (years.length > 1) {
+    const chips = el("div", "chips photo-years");
+    chips.append(...[["", every], ...years].map(([y, of]) => {
+      const b = button("", "", () => { photoYear = y; photoLimit = PHOTO_STEP; const x = chips.scrollLeft; renderPhotos(); $("photos-panel").querySelector(".photo-years").scrollLeft = x; $("trips").scrollTop = Math.min($("trips").scrollTop, $("photos-panel").offsetTop - $("trips").querySelector(".tabs-bar").offsetHeight); });
+      b.append(y ? `${y}年` : "すべて", el("small", "", photoCount(of).toLocaleString()));
+      b.setAttribute("aria-pressed", String(y === photoYear));
+      return b;
+    }));
+    nodes.unshift(chips);
+  }
   $("photos-panel").replaceChildren(...(nodes.length ? nodes : [el("p", "none", "写真はまだありません。")]));
 }
 
@@ -1866,15 +1993,19 @@ const WAYS = {
   sameday: () => ["同じ日の日記", "に戻る"],
   year: () => [`${yearOpen}年のふりかえり`, "に戻る"],
 };
-const opened = new Set(); // 開いている画面を、開いた順に
-const openWatch = new MutationObserver((list) => { for (const { target: d } of list) { opened.delete(d); if (d.open) opened.add(d); } });
-for (const id of Object.keys(WAYS)) openWatch.observe($(id), { attributeFilter: ["open"] });
 let wayBack = null;
 let backKey = null;
 
 /** entryId は、検索結果で押した日記 */
 function keepWay(entryId) {
-  const open = [...opened].filter((d) => d.open);
+  frontPage();
+  const open = [...opened].filter((d) => d.id in WAYS);
+  if (!open.length && monthView && monthList && !document.querySelector("dialog[open]")) { // 1か月の一覧から、日を開いた
+    wayBack = { month: selected, top: $("timeline").scrollTop };
+    $("way-back").querySelector("b").textContent = `${fromKey(selected).getMonth() + 1}月の一覧`;
+    $("way-back").querySelector("span").textContent = "に戻る";
+    return;
+  }
   if (!open.length) return; // 日記から日記へ移っただけなら、前の戻り先のまま
   wayBack = {
     entryId, tripId, spotId, yearOpen, sameDay,
@@ -1902,6 +2033,12 @@ function goBack() {
   const way = wayBack;
   dropWay();
   if (!way) return;
+  if (way.month) {
+    selected = way.month;
+    setMonthView(true);
+    $("timeline").scrollTop = way.top;
+    return;
+  }
   ({ tripId, spotId, yearOpen, sameDay } = way);
   for (const [box, words] of way.words) box.value = words;
   $("trip").classList.toggle("finding", way.finding);
@@ -1942,7 +2079,7 @@ function renderTrip() {
   }
   $("trip").classList.toggle("has-cover", !!cover);
   const words = toWords($("trip-query").value);
-  const total = dayNumber(trip.start, trip.end);
+  const total = tripLength(trip);
   const span = total > 1 ? `${total}日間すべて` : "この日";
   const shown = words.length ? inside.filter((e) => matches(e.text, words)) : inside;
   $("trip-found").textContent = !words.length ? "" : shown.length ? `${span}から${shown.length}件見つかりました。\n文章を押すと、前後の日記も見られます。` : `${span}に、当てはまる日記はありません。`;
@@ -1954,9 +2091,9 @@ function renderTrip() {
     const heading = button("trip-day", "", () => goToDay(day));
     heading.dataset.day = day;
     heading.append(el("b", "", `${dayNumber(trip.start, day)}日目`), el("small", "", [dayText(day), list.length && amount(list)].filter(Boolean).join("・")));
-    return [heading, ...(list.length ? list.flatMap((e, i) => e.date !== day && (i === 0 || list[i - 1].date === day) ? [el("p", "midnight", `ここから ${formatDate(e.date)}`), entryRow(e)] : [entryRow(e)]) : [el("p", "no-entry", "この日の記録はまだありません。")])];
+    return [heading, ...(words.length ? [] : weatherFor(day, trip)), ...(list.length ? list.flatMap((e, i) => e.date !== day && (i === 0 || list[i - 1].date === day) ? [el("p", "midnight", `ここから ${formatDate(e.date)}`), entryRow(e)] : [entryRow(e)]) : [el("p", "no-entry", "この日の記録はまだありません。")])];
   });
-  $("trip-days").replaceChildren(...(inside.length ? nodes : [el("p", "", "この期間の日記はまだありません。")]));
+  $("trip-days").replaceChildren(...(words.length ? [] : tripSpent(trip, inside)), ...(inside.length ? nodes : [el("p", "", "この期間の日記はまだありません。")]), ...(words.length || !inside.length ? [] : weatherCredit()));
   markWords($("trip-days"), words);
   $("trip-nav").replaceChildren(...(inside.length && days.length > 1 ? days.map((day) => {
     const b = button(byDay.has(day) ? "" : "none", "", () => showTripDay(day));
@@ -1972,6 +2109,127 @@ function renderTrip() {
     return b;
   }) : []));
   markTripDay();
+}
+
+/* ---------- その日の天気 ---------- */
+
+const WEATHER_KEY = "nikki-weather-home"; // ふだんの場所（市区町村の番号）。"off" なら出さない。空なら、まだ選んでいない
+const weatherHome = () => townOf(setting(WEATHER_KEY, ""));
+const weatherOnUse = () => /^\d/.test(setting(WEATHER_KEY, ""));
+/** まとめの1日ごとの行き先。日記の地名から見当をつける。自分で選んだ日（trip.towns）は、それを使う */
+let townMemo = {};
+function tripTown(trip, day, home) {
+  if (townMemo.entries !== entries || townMemo.trips !== trips || townMemo.home !== home) townMemo = { entries, trips, home, found: new Map() };
+  if (!townMemo.found.has(trip.id)) {
+    const texts = Map.groupBy(entriesIn(trip), (e) => tripDayOf(trip, e));
+    const days = Array.from({ length: Math.min(60, tripLength(trip)) }, (_, i) => addDays(trip.start, i));
+    const list = guessTowns(trip.title, days.map((d) => (texts.get(d) ?? []).map((e) => ownWords(e.text)).join("\n")), home);
+    townMemo.found.set(trip.id, new Map(days.map((d, i) => [d, list[i]])));
+  }
+  const own = trip.towns?.[day];
+  return own === "" ? null : townOf(own) ?? townMemo.found.get(trip.id).get(day) ?? null;
+}
+/** 旅の日は旅先とふだんの場所、そのほかの日はふだんの場所だけ */
+function weatherFor(day, trip) {
+  const chosen = setting(WEATHER_KEY, "");
+  if (chosen === "off" || day > todayKey()) return [];
+  if (!chosen) {
+    if (trip && day !== trip.start) return []; // まとめでは、1日目にだけ出す
+    return [button("weather-ask", "", () => openTownPicker())].map((b) => { b.append("この日の天気を出す", el("small", "", "場所を選ぶ ›")); return b; });
+  }
+  const home = weatherHome();
+  if (!home) { openTowns().then(redrawWeather, console.error); return []; }
+  const away = trip && tripTown(trip, day, home);
+  return [weatherBox(day, [
+    ...(away && away !== home ? [{ town: away, pick: () => openTownPicker({ trip, day }) }] : []),
+    { town: home, pick: () => openTownPicker(trip && (!away || away === home) ? { trip, day } : undefined) },
+  ])];
+}
+/** 天気のデータの出どころ（使う条件なので、出している画面には必ず置く） */
+function weatherCredit() {
+  if (!weatherHome()) return [];
+  const a = el("a", "", "Open-Meteo.com");
+  Object.assign(a, { href: WEATHER_SOURCE, target: "_blank", rel: "noopener noreferrer" });
+  const p = el("p", "credit", "天気のデータ：");
+  p.append(a);
+  return [p];
+}
+function redrawWeather() {
+  if ($("copying").open) renderCopying();
+  if ($("trip").open) renderTrip();
+  renderWeatherBrief();
+}
+function renderWeatherBrief() {
+  const chosen = setting(WEATHER_KEY, "");
+  $("weather-brief").textContent = !chosen ? "その日の天気を、日記と一緒に出せます" : chosen === "off" ? "出していません" : `${weatherHome()?.name ?? ""}と、旅先の天気を出しています`;
+}
+
+let townFor = null; // 選んでいるのが旅先なら { trip, day }、ふだんの場所なら null
+async function openTownPicker(place = null) {
+  townFor = place;
+  try { await openTowns(); } catch (err) { console.error(err); return toast("市区町村の表を読めませんでした。もう一度お試しください。"); }
+  $("town-query").value = "";
+  $("town-title").textContent = townFor ? "この日の旅先" : "ふだんの場所";
+  $("town-note").textContent = townFor ? `${dayText(townFor.day)}に、どこの天気を出すかを選びます。` : "日記を書いた日の天気を、ここの分で出します。まとめの日には、旅先の天気も並べます。";
+  renderTowns();
+  if (!$("town-page").open) $("town-page").showModal();
+}
+function renderTowns() {
+  const word = $("town-query").value.trim();
+  const now = townFor ? tripTown(townFor.trip, townFor.day, weatherHome()) : weatherHome();
+  const inside = townFor ? entriesIn(townFor.trip) : [];
+  const texts = townFor ? [townFor.trip.title, ...inside.filter((e) => tripDayOf(townFor.trip, e) === townFor.day), ...inside].map((x) => (typeof x === "string" ? x : ownWords(x.text))) : [];
+  const list = word ? findTowns(word) : [...new Set([now, ...townsNamed(texts, now && townFor ? [now.pref] : [])].filter(Boolean))].slice(0, 12);
+  $("town-list").replaceChildren(...list.map((t) => {
+    const b = button("menu-row", "", () => pickTown(t.code)), box = el("span", "", t.name);
+    box.append(el("small", "", t.pref + t.city));
+    b.append(box, ...(t === now ? [el("b", "now", "いま")] : []));
+    return b;
+  }), ...(word && !list.length ? [el("p", "none", "見つかりませんでした。市区町村の名前だけを入れてみてください。")] : []),
+  ...(word ? [] : [townFor ? button("menu-row off", "", () => pickTown("")) : button("menu-row off", "", () => pickTown("off"))].map((b) => { b.append(el("span", "", townFor ? "旅先の天気を出さない" : "天気を出さない")); return b; })));
+}
+async function pickTown(code) {
+  const place = townFor;
+  if (!place) {
+    keepSetting(WEATHER_KEY, code);
+    $("town-page").close();
+    redrawWeather();
+    return toast(code === "off" ? "天気を出さないようにしました" : `${townOf(code).name}の天気を出します`);
+  }
+  const put = async (days) => {
+    const before = trips.find((t) => t.id === place.trip.id);
+    if (!before) return;
+    const next = { ...before, towns: { ...before.towns, ...Object.fromEntries(days.map((d) => [d, code])) }, updatedAt: stamp(before) };
+    if (!(await attempt(() => db.put("trips", next)))) return;
+    trips = trips.map((t) => (t.id === next.id ? next : t));
+    redrawWeather();
+  };
+  $("town-page").close();
+  await put([place.day]);
+  const length = tripLength(place.trip);
+  const on = `${fromKey(place.day).getMonth() + 1}/${fromKey(place.day).getDate()}`;
+  const said = code ? `${on}を${townOf(code).name}にしました` : `${on}は、旅先の天気を出しません`;
+  if (length > 1) toast(said, "ほかの日も", async () => { await put(Array.from({ length }, (_, i) => addDays(place.trip.start, i))); toast("このまとめのすべての日を、同じにしました"); });
+  else toast(said);
+}
+$("town-query").addEventListener("input", renderTowns);
+$("town-query").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("town-query").blur(); });
+$("open-weather").addEventListener("click", () => openTownPicker());
+$("open-settings").addEventListener("click", () => { renderWeatherBrief(); if (setting(WEATHER_KEY, "")) openTowns().then(renderWeatherBrief, console.error); });
+
+/** まとめの間に使ったお金。1行で合計を出し、押すとジャンルと日ごとを開く */
+let tripSpentOpen = false;
+function tripSpent(trip, inside) {
+  const ids = new Set(inside.map((e) => e.id)), day = new Map(inside.map((e) => [e.id, tripDayOf(trip, e)]));
+  const rows = [...new Set(inside.map((e) => e.date))].flatMap((d) => spentOn(d)).filter((r) => ids.has(r.id) && !r.out);
+  if (!rows.length) return [];
+  const box = el("details", "trip-spent"), head = el("summary");
+  head.append(el("span", "", "このまとめの出費"), el("b", "", yenText(yenSum(rows))));
+  box.open = tripSpentOpen;
+  box.addEventListener("toggle", () => { tripSpentOpen = box.open; });
+  const days = [...Map.groupBy(rows, (r) => day.get(r.id))].sort(([a], [b]) => a.localeCompare(b));
+  box.append(head, yenRows(byGenre(rows)), ...(days.length > 1 ? [el("h4", "part", "日ごと"), yenRows(days.map(([d, of]) => [`${dayNumber(trip.start, d)}日目 ${fromKey(d).getMonth() + 1}/${fromKey(d).getDate()}`, yenSum(of), () => showTripDay(d)]))] : []));
+  return [box];
 }
 
 /** 当たったことばに色を付ける。スポットのリンクをまたいでも、文章の作りは変えない */
@@ -2377,7 +2635,7 @@ $("trip-form").addEventListener("submit", async (e) => {
   if (end < start || (end === start && startTime && endTime && endTime < startTime)) return toast("「おわり」が「はじまり」より前になっています。");
   const isNew = tripId === null;
   const before = trips.find((t) => t.id === tripId);
-  const trip = { id: tripId ?? newId(), title, start, end, ...(startTime && { startTime }), ...(endTime && { endTime }), ...(before?.cover && { cover: before.cover }), ...(ownCover(before) && { coverPhoto: before.coverPhoto }), updatedAt: stamp(before) };
+  const trip = { id: tripId ?? newId(), title, start, end, ...(startTime && { startTime }), ...(endTime && { endTime }), ...(before?.cover && { cover: before.cover }), ...(ownCover(before) && { coverPhoto: before.coverPhoto }), ...(before?.towns && { towns: before.towns }), updatedAt: stamp(before) };
   if (!(await attempt(() => db.put("trips", trip)))) return;
   trips = [...trips.filter((t) => t.id !== trip.id), trip];
   $("trip-editor").close();
@@ -2610,7 +2868,8 @@ function suggestSpots(area, box) {
     updateSpots();
     const query = tag.query.trim();
     const words = toWords(query);
-    const choose = (name) => {
+    const choose = async (name) => {
+      await settleWords();
       area.setRangeText(name, tag.start, area.selectionStart, "end");
       area.dispatchEvent(new Event("input"));
       area.focus();
@@ -2644,6 +2903,27 @@ function suggestSpots(area, box) {
   area.addEventListener("blur", () => setTimeout(update, 200));
 }
 suggestSpots($("draft"), $("draft-spots"));
+
+/* 何も書いていないとき、この時間によく書くことばを出す。押すと欄に入り、そのまま送れる。自分の日記だけから、この端末の中で選ぶ */
+const OFTEN_DAYS = 120, OFTEN_LEAST = 4;
+const clockMinutes = (time) => { const [h, m] = time.split(":").map(Number); return h * 60 + m; };
+function oftenWords() {
+  const now = clockMinutes(nowTime()), from = addDays(todayKey(), -OFTEN_DAYS), count = new Map(), today = new Set(entries.filter((e) => e.date === todayKey()).map((e) => e.text));
+  for (const e of entries) {
+    if (e.date < from || !e.text || [...e.text].length > 10 || /[\n\d@]|https?:/.test(e.text) || today.has(e.text)) continue;
+    const gap = Math.abs(clockMinutes(timeOf(e)) - now);
+    if (Math.min(gap, 1440 - gap) <= 90) count.set(e.text, (count.get(e.text) ?? 0) + 1);
+  }
+  return [...count].filter(([, n]) => n >= OFTEN_LEAST).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w);
+}
+function renderOften() {
+  const box = $("draft-often"), on = document.activeElement === $("draft") && !$("draft").value && !draftPhotos.list.length && selected === todayKey();
+  const words = on ? oftenWords() : [];
+  box.hidden = !words.length;
+  box.replaceChildren(...words.map((w) => { const b = button("", "", () => { $("draft").value = w; $("draft").dispatchEvent(new Event("input", { bubbles: true })); $("draft").focus(); }); b.textContent = w; return b; }));
+}
+keepKeyboard($("draft-often"));
+for (const type of ["focus", "blur", "input"]) $("draft").addEventListener(type, () => setTimeout(renderOften));
 suggestSpots($("edit-text"), $("edit-spots"));
 
 let spotSort = "recent", spotKind = "", spotArea = ""; // 並び順と、絞り込んでいる種類・県
@@ -2951,12 +3231,27 @@ function markCopied(id) {
   keepSetting(COPIED_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-COPIED_DAYS))));
   showCopied();
 }
+/** この2週間で、写しかけのまま残っている日 [[日付, 残りの件数]]。写し始めた日より前は数えない */
+function uncopied() {
+  const marks = copiedDays(), first = Object.keys(marks).sort()[0];
+  if (!first) return [];
+  const from = [first, addDays(todayKey(), -14)].sort()[1];
+  return [...Map.groupBy(entries.filter((e) => e.date >= from && e.date < todayKey() && e.date !== copyDay), (e) => e.date)]
+    .map(([d, list]) => [d, list.length - 1 - list.sort(inOrder).findIndex((e) => e.id === marks[d])]).filter(([, n]) => n > 0).sort(([a], [b]) => a.localeCompare(b)).slice(-3);
+}
 /** 写した所に線を引き、そこまでを薄くする */
 function showCopied() {
   const box = $("copying-text"), id = copiedDays()[copyDay];
   box.querySelector(".copied")?.remove();
   const rows = [...box.querySelectorAll(":scope > [data-id]")], at = rows.findIndex((row) => row.dataset.id === id), rest = rows.length - at - 1;
   rows.forEach((row, i) => row.classList.toggle("done", i <= at));
+  box.querySelector(".uncopied")?.remove();
+  const rest7 = uncopied();
+  if (rest7.length) {
+    const line = el("p", "uncopied");
+    line.append("写し残し", ...rest7.map(([d, n]) => { const b = button("", `${formatDate(d)}の写し残し${n}件へ`, () => { copyDay = d; renderCopying(); toCopied(); }); b.append(`${fromKey(d).getMonth() + 1}/${fromKey(d).getDate()}(${WEEKDAYS[fromKey(d).getDay()]})`, el("small", "", `${n}件`)); return b; }));
+    box.prepend(line);
+  }
   rows[at]?.after(el("p", "copied", rest ? `ここまで写した・あと${rest}件` : "この日は、全部写しました"));
 }
 /** 写した所の続きから見せる。まだ写していなければ、いちばん上から */
@@ -2979,10 +3274,11 @@ function turnCopying(way) {
   toCopied();
 }
 for (const [name, way] of [["prev", -1], ["next", 1]]) $(`copying-${name}`).addEventListener("click", () => turnCopying(way));
+let turnSpan = false; // 出費の週・月・年の上で払っているか
 sideTurn($("copying-text"), $("copying-sign"), {
-  usable: () => true,
-  name: (way) => { const d = copyBeside(way); return d && (d === todayKey() ? "今日" : dayText(d)); },
-  go: turnCopying,
+  usable: (at) => { turnSpan = spentSpan !== "day" && !!at.closest(".money"); return true; },
+  name: (way) => { const d = turnSpan ? spentBeside(way) : copyBeside(way); return d && (turnSpan ? spanName(d) : d === todayKey() ? "今日" : dayText(d)); },
+  go: (way) => { if (turnSpan) moveSpent(spentBeside(way)); else turnCopying(way); },
 });
 /** その日の文を、朝から順に1件1行で並べる。時刻は左にそろえる。書いたことばは変えず、文の中の改行だけ空きに替える（長いURLはサイトの名前にする）。
     写真も、その時刻の所に小さく挟む。文に書いていないこと（買った駅弁など）を、書き忘れないように */
@@ -3012,25 +3308,126 @@ function renderCopying() {
     row.dataset.id = e.id;
     return row;
   }), ...spentPart(list), ...poopPart(list));
+  $("copying-text").prepend(...weatherFor(copyDay, trips.toSorted((a, b) => a.start.localeCompare(b.start)).find((t) => t.start <= copyDay && copyDay <= t.end)));
+  $("copying-text").append(...weatherCredit());
   $("copying-prev").disabled = !copyBeside(-1);
   $("copying-next").disabled = !copyBeside(1);
+  for (const [id, part] of [["to-money", ".money"], ["to-poop", ".poop"]]) $(id).hidden = !$("copying-text").querySelector(part);
   showCopied();
 }
 /* ---------- その日の出費（家計簿へ書き写すため） ---------- */
 
 const yenText = (n) => `${n.toLocaleString("ja-JP")}円`;
 /** その日の出費。自分で直した分（e.spent）を当て、前に直したのと同じ名前なら、ジャンルも同じにする */
-function spentOf(list) {
-  const known = new Map(entries.filter((e) => e.spent).sort((a, b) => a.updatedAt - b.updatedAt).flatMap((e) => e.spent.filter((s) => s.genre).map((s) => [s.name, s.genre])));
+const spentNames = () => new Map(entries.filter((e) => e.spent).sort((a, b) => a.updatedAt - b.updatedAt).flatMap((e) => e.spent.filter((s) => s.genre && !GENRES.includes(s.name)).map((s) => [s.name, s.genre]))); // 名前の無い出費は、ジャンル名が名前になっている。それを直しても、ほかの日には広げない
+function spentOf(list, known = spentNames()) {
   const byId = new Map(list.map((e) => [e.id, e]));
-  return readMoney(list.map((e) => ({ id: e.id, time: timeOf(e), text: e.text }))).map((r) => {
+  return readMoney(list.map((e) => ({ id: e.id, time: timeOf(e), text: ownWords(e.text) }))).map((r) => {
     const mine = byId.get(r.id).spent?.find((s) => s.at === r.at);
     return { ...r, genre: mine?.genre ?? known.get(r.name) ?? r.genre, out: mine?.out ?? !!r.doubt, why: mine?.out ? "自分で外しました" : r.doubt };
   });
 }
+const SPENT_SPANS = { day: "日", week: "週", month: "月", year: "年" };
+let spentSpan = "day";
+/** 日付 → その日の出費。何日分も足すので、読んだ日は覚えておく（日記が変わるまで） */
+let spentMemo = {};
+function spentOn(day) {
+  if (spentMemo.entries !== entries || spentMemo.size !== entries.length) spentMemo = { entries, size: entries.length, known: spentNames(), days: Map.groupBy(entries, (e) => e.date), rows: new Map() };
+  if (!spentMemo.rows.has(day)) spentMemo.rows.set(day, spentOf((spentMemo.days.get(day) ?? []).toSorted(inOrder), spentMemo.known));
+  return spentMemo.rows.get(day);
+}
+const yenSum = (rows) => rows.reduce((a, r) => a + r.yen, 0);
+/** 名前・棒・金額の行。押せるものは go を渡す */
+function yenRows(items, top = Math.max(1, ...items.map(([, yen]) => yen))) {
+  const box = el("div", "yen-rows");
+  for (const [name, yen, go, on] of items) {
+    const row = go ? button("", `${name} ${yenText(yen)}`, go) : el("div");
+    const bar = el("i", "yen-bar"), fill = el("i");
+    fill.style.width = `${(yen / top) * 100}%`;
+    bar.append(fill);
+    row.append(el("span", "", name), bar, el("b", "", yen ? yenText(yen) : "−"));
+    if (go && !yen) row.disabled = true;
+    row.classList.toggle("on", !!on);
+    box.append(row);
+  }
+  return box;
+}
+const byGenre = (rows) => GENRES.map((g) => [g, yenSum(rows.filter((r) => r.genre === g))]).filter(([, yen]) => yen);
+const spanName = (d) => { const [from, to] = poopDays(spentSpan, d), y = from.slice(0, 4); return { week: `${dayText(from)}〜${dayText(to)}`, month: `${y}年${Number(from.slice(5, 7))}月`, year: `${y}年` }[spentSpan]; };
+/** 前後の、日記のある週・月・年の日 */
+function spentBeside(way) {
+  const [from, to] = poopDays(spentSpan, copyDay), written = [...writtenDays()].sort();
+  return way < 0 ? written.findLast((d) => d < from) : written.find((d) => d > to && d <= todayKey());
+}
+function moveSpent(d) { copyDay = d; renderCopying(); showPart(".money"); }
+/** 週・月・年の出費。日や月を押すと、そこへ移る */
+function spentLong(box) {
+  const [from, to] = poopDays(spentSpan, copyDay), days = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+  const rows = days.flatMap((d) => (d <= todayKey() ? spentOn(d) : [])), counted = rows.filter((r) => !r.out), left = rows.length - counted.length;
+  const on = (d) => yenSum(spentOn(d).filter((r) => !r.out));
+  const head = el("div", "span-head");
+  for (const [way, d, label] of [[-1, spentBeside(-1), "前"], [1, spentBeside(1), "次"]]) {
+    const b = button("step", `${label}の${SPENT_SPANS[spentSpan]}`, () => moveSpent(d));
+    b.innerHTML = `<svg viewBox="0 0 24 24"><path d="${way < 0 ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"}"/></svg>`;
+    b.disabled = !d;
+    head.append(b);
+  }
+  head.firstChild.after(el("h3", "", spanName(copyDay)));
+  const sum = el("p", "span-sum");
+  sum.append("合計 ", el("b", "", yenText(yenSum(counted))));
+  const open = (d) => () => { spentSpan = "day"; moveSpent(d); };
+  const shape = {
+    week: () => [yenRows(days.map((d) => [`${fromKey(d).getDate()}日(${WEEKDAYS[fromKey(d).getDay()]})`, d > todayKey() ? 0 : on(d), open(d), d === copyDay]))],
+    month: () => {
+      const grid = el("div", "yen-month");
+      grid.append(...WEEKDAYS.map((w) => el("span", "", w)), ...Array.from({ length: fromKey(from).getDay() }, () => el("span")));
+      for (const d of days) {
+        const yen = d > todayKey() ? 0 : on(d), b = button(d === copyDay ? "on" : "", `${dayText(d)} ${yenText(yen)}`, open(d));
+        b.append(el("span", "", fromKey(d).getDate()), el("b", "", yen ? yen.toLocaleString("ja-JP") : ""));
+        b.disabled = !yen;
+        grid.append(b);
+      }
+      return [grid];
+    },
+    year: () => [yenRows(Array.from({ length: 12 }, (_, i) => {
+      const inside = days.filter((d) => Number(d.slice(5, 7)) === i + 1), last = inside.findLast((d) => spentMemo.days.has(d));
+      return [`${i + 1}月`, inside.reduce((a, d) => a + (d > todayKey() ? 0 : on(d)), 0), () => { spentSpan = "month"; moveSpent(last); }, copyDay.startsWith(inside[0].slice(0, 7))];
+    }))],
+  }[spentSpan]();
+  const genres = byGenre(counted);
+  box.append(head, sum, ...shape, ...(genres.length ? [el("h4", "part", "ジャンル"), yenRows(genres)] : []),
+    el("p", "", `${{ week: "日", month: "日", year: "月" }[spentSpan]}を押すと、その${{ week: "日", month: "日", year: "月" }[spentSpan]}の出費が出ます${left ? `。渡した・売れたなど、合計に入れていないものが${left}件あります` : ""}`), ...copySpent());
+}
+/** 表計算や家計簿に貼れる形（日付・ジャンル・品名・店・金額をタブで区切る）でコピーする */
+function copySpent() {
+  const [from, to] = poopDays(spentSpan, copyDay), lines = [];
+  for (let d = from; d <= to && d <= todayKey(); d = addDays(d, 1)) for (const r of spentOn(d)) if (!r.out) lines.push([d.replaceAll("-", "/"), r.genre, r.name, r.shop ?? "", r.yen].join("\t"));
+  const b = button("text wide", "", async () => {
+    try { await navigator.clipboard.writeText(lines.join("\n")); toast(`出費${lines.length}件をコピーしました。家計簿や表計算に貼れます`); } catch { toast("コピーできませんでした。"); }
+  });
+  b.textContent = `${{ day: "この日", week: "この週", month: "この月", year: "この年" }[spentSpan]}の出費をコピー`;
+  return lines.length ? [b] : [];
+}
+function spentTabs() {
+  const tabs = el("div", "spans");
+  for (const [span, name] of Object.entries(SPENT_SPANS)) {
+    const b = button("", `${name}ごとの出費`, () => { spentSpan = span; renderCopying(); showPart(".money"); $("copying-text").querySelector(".money [aria-pressed=true]")?.focus({ preventScroll: true }); });
+    b.textContent = name;
+    b.setAttribute("aria-pressed", String(span === spentSpan));
+    tabs.append(b);
+  }
+  return tabs;
+}
 function spentPart(list) {
-  const rows = spentOf(list);
-  if (!rows.length) return [];
+  if (!spentOn(copyDay).length && !entries.some((e) => /[円¥]/.test(e.text))) return []; // 金額を一度も書いていなければ、出さない
+  if (spentSpan !== "day") {
+    const box = el("section", "money");
+    box.append(el("h3", "title", "出費"), spentTabs());
+    spentLong(box);
+    return [box];
+  }
+  const rows = spentOn(copyDay);
   const sum = (of) => yenText(of.reduce((a, r) => a + r.yen, 0));
   const heading = (tag, name, of) => { const h = el(tag); h.append(el("span", "", name), el("b", "", sum(of))); return h; };
   const line = (r, more) => {
@@ -3041,7 +3438,7 @@ function spentPart(list) {
   };
   const counted = rows.filter((r) => !r.out), left = rows.filter((r) => r.out);
   const box = el("section", "money");
-  box.append(heading("h3", "この日の出費", counted));
+  box.append(el("h3", "title", "出費"), spentTabs(), heading("h3", "この日の出費", counted));
   for (const g of GENRES) {
     const of = counted.filter((r) => r.genre === g);
     if (of.length) box.append(heading("h4", g, of), ...of.map((r, i) => line(r, r.shop !== of[i - 1]?.shop ? r.shop : ""))); // 同じ店が続くときは、店の名前は1回だけ
@@ -3049,7 +3446,7 @@ function spentPart(list) {
   if (left.length) {
     box.append(el("h4", "left", "合計に入れていないもの"), ...left.map((r) => line(r, r.why)));
   }
-  box.append(el("p", "", "押すと、ジャンルや、合計に入れるかを直せます"));
+  if (rows.length) box.append(el("p", "", "押すと、ジャンルや、合計に入れるかを直せます"), ...copySpent());
   return [box];
 }
 let asked = null; // 直そうとしている出費
@@ -3133,8 +3530,9 @@ function drawPoop(box, list, all) {
     el("p", "", `${POOP}の入った日記を、1件で1回と数えます。「出なかった」などは数えません。${POOP}は、数えるときだけ使ってください`));
 }
 /** 回数の所を、できるだけ全部見せる */
-function showPoop() {
-  const text = $("copying-text"), box = text.querySelector(".poop");
+const showPoop = () => showPart(".poop");
+function showPart(name) {
+  const text = $("copying-text"), box = text.querySelector(name);
   if (box) text.scrollTop = box.offsetTop - text.offsetTop; // 画面より短ければ、いちばん下で止まる
 }
 /** 量で大きさを変えた💩 */
@@ -3280,7 +3678,7 @@ async function setPoop(id, on) {
 
 function openCopying(day) {
   if (copyDay !== day) copyTop = 0;
-  poopSpan = "day";
+  poopSpan = spentSpan = "day";
   copyDay = day;
   renderCopying();
   $("copying").showModal();
@@ -3288,6 +3686,14 @@ function openCopying(day) {
   stayAwake();
 }
 $("copying-text").addEventListener("scroll", () => { if ($("copying").open) copyTop = $("copying-text").scrollTop; }, { passive: true });
+
+/* いちばん下の出費と回数へ、見出しから1回で移る。もう一度押すと、読んでいた所へ戻る */
+let readTop = 0;
+for (const [id, part] of [["to-money", ".money"], ["to-poop", ".poop"]]) $(id).addEventListener("click", () => {
+  const text = $("copying-text"), at = text.scrollTop;
+  showPart(part);
+  if (Math.abs(text.scrollTop - at) < 2) text.scrollTop = readTop; else readTop = text.scrollTop > at && at < text.querySelector(".money, .poop").offsetTop - text.offsetTop - 40 ? at : readTop;
+});
 
 /* 書き写している間は、画面が暗くならないようにする。ほかのアプリへ移ると外れるので、戻ったときに頼み直す */
 let awake = null;
@@ -3434,7 +3840,9 @@ $("photo-face").addEventListener("click", async () => {
 });
 /** 開いている画面を閉じて、その日のある月を出す */
 function showMonth(day) {
+  keepWay();
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  showWay();
   selected = day;
   setMonthView(true);
 }
@@ -3676,6 +4084,7 @@ $("sorter-one").addEventListener("click", () => {
   setDraftStar(sorting.groups.some((g) => g.star));
   $("draft").value = sorting.groups.map((g) => g.input.value.trim()).filter(Boolean).join("\n");
   draftPhotos.set(sorting.groups.flatMap((g) => g.photos));
+  draftGuard.start($("draft").value, { forget: false });
   when ??= clockNow();
   renderWhen();
   keepDraft();
@@ -3846,6 +4255,31 @@ function inPref({ pref, short }, rest) {
   return [...spotsThere, ...tripsThere].sort((a, b) => !!b.stay - !!a.stay || !!b.trip - !!a.trip || inOrder(b.days[0], a.days[0]));
 }
 
+const tripKeys = (t) => Array.from({ length: Math.min(dayNumber(t.start, t.end), 400) }, (_, i) => addDays(t.start, i));
+
+/** 1件も無いとき、次にどうすれば見つかるかを出す。絞り込みを外す・ことばを1つずつ・ことばを短く、の順に、本当に見つかるものだけ */
+function nothingFound(words, typed, narrowed) {
+  const texts = entries.map((e) => normalize(e.text));
+  const count = (w) => { const on = dateWord(w); return entries.reduce((n, e, i) => n + (texts[i].includes(w) || !!on?.(e.date)), 0); };
+  const chip = (label, n, go) => { const b = button("word", "", go); b.append(label, el("small", "", `${n.toLocaleString()}件`)); return b; };
+  const use = (w) => () => { $("query").value = w; searchYear = ""; photosOnly = false; searchAgain(); };
+  const ways = [];
+  if (narrowed) {
+    const n = entries.filter((e, i) => words.every((w) => texts[i].includes(w) || dateWord(w)?.(e.date))).length;
+    if (n) ways.push(chip("年や写真で絞らずに探す", n, () => { searchYear = ""; photosOnly = false; searchAgain(); }));
+  }
+  if (words.length > 1) for (const w of words) { const n = count(w); if (n) ways.push(chip(`「${w}」だけで探す`, n, use(w))); }
+  if (!ways.length) for (const w of typed) {
+    const letters = [...w], parts = [];
+    for (let size = letters.length - 1; size >= 2; size--) parts.push(letters.slice(0, size).join(""), letters.slice(-size).join(""));
+    const near = [...new Set(parts)].map((p) => [p, count(p)]).filter(([, n]) => n).slice(0, 2);
+    ways.push(...near.map(([p, n]) => chip(`「${p}」で探す`, n, use(p))));
+  }
+  const box = el("div", "chips wrap");
+  box.append(...ways);
+  return ways.length ? [el("h3", "year", "こうすると見つかります"), box] : [el("p", "tip", "ひらがな・漢字・カタカナを変えるか、短いことばで試してみてください。")];
+}
+
 const GUESS_STEP = 4; // はじめに出す候補の数。書いてある日記が下へ押しやられないように
 let guessLimit = GUESS_STEP;
 
@@ -3863,15 +4297,17 @@ function renderSearch() {
   const days = words.map((w) => [w, dateWord(w)]).filter(([, on]) => on);
   // 「静岡県」「しずおか」と入れても、「静岡」と書いた日記に当てる
   const pref = words.map(prefWord).find(Boolean);
-  const plain = words.filter((w) => !days.some(([d]) => d === w)).map((w) => (pref && prefWord(w) === pref ? normalize(pref.short) : w));
-  const all = entries.filter((e) => matches(e.text, plain) && days.every(([w, on]) => on(e.date) || matches(e.text, [w])));
+  const typed = words.filter((w) => !days.some(([d]) => d === w)), isPref = (w) => pref && prefWord(w) === pref;
+  const plain = [...new Set(typed.flatMap((w) => (isPref(w) ? [normalize(pref.short), w] : [w])))]; // 印を付けることば
+  const has = (text) => { const t = normalize(text); return typed.every((w) => t.includes(w) || (isPref(w) && t.includes(normalize(pref.short)))); };
+  const all = entries.filter((e) => (!typed.length || has(e.text)) && days.every(([w, on]) => on(e.date) || matches(e.text, [w])));
   // 県名は書いていなくても、その県にありそうな所。書いてある日記とは、札と見出しで分ける
   const likely = pref ? inPref(pref, words.filter((w) => prefWord(w) !== pref && !days.some(([d]) => d === w))) : [];
   renderFilters(likely.length ? [...new Set([...all, ...likely.flatMap((g) => g.days)])] : all);
   const narrowed = !!searchYear || photosOnly;
-  const foundTrips = narrowed ? [] : trips.filter((t) => matches(t.title, words)).sort((a, b) => b.start.localeCompare(a.start));
+  const foundTrips = narrowed ? [] : trips.filter((t) => typed.length ? has(t.title) && days.every(([, on]) => tripKeys(t).some(on)) : matches(t.title, words)).sort((a, b) => b.start.localeCompare(a.start));
   const found = all.filter((e) => (!searchYear || e.date.startsWith(searchYear)) && (!photosOnly || e.photos.length)).sort((a, b) => inOrder(b, a));
-  const foundSpots = narrowed ? [] : spots.filter((s) => [s.name, ...s.aliases].some((n) => matches(n, words)));
+  const foundSpots = narrowed ? [] : spots.filter((s) => [s.name, ...s.aliases].some((n) => typed.length ? has(n) : matches(n, words)));
   const total = found.length;
   const kept = (e) => (!searchYear || e.date.startsWith(searchYear)) && (!photosOnly || e.photos.length) && days.every(([, on]) => on(e.date));
   const guessed = likely.map((g) => ({ ...g, days: g.days.filter(kept) })).filter((g) => g.days.length);
@@ -3883,7 +4319,7 @@ function renderSearch() {
     const box = el("div");
     const head = el("small");
     head.append(...labels.map(([kind, label]) => el("span", `tag ${kind}`, label)), note);
-    box.append(head, marked(text, words));
+    box.append(head, marked(text, [...plain, ...days.map(([w]) => w)]));
     b.append(box);
     return b;
   };
@@ -3921,9 +4357,11 @@ function renderSearch() {
     guesses.push(more);
   }
   $("results").replaceChildren(
+    ...(guesses.length && jump.childElementCount ? [jump] : []),
     ...(guesses.length ? [headline(`${pref.pref}にありそうな所`, `候補 ${guessed.length}件`), ...guesses, headline(`「${pref.short}」と書いてある日記`, total ? `一致 ${total.toLocaleString()}件` : "ありません")] : []),
-    ...(jump.childElementCount ? [jump] : []),
-    ...rows(found.slice(0, resultLimit)));
+    ...(!guesses.length && jump.childElementCount ? [jump] : []),
+    ...rows(found.slice(0, resultLimit)),
+    ...(total + guessed.length + foundTrips.length + foundSpots.length ? [] : nothingFound(words, typed, narrowed)));
   if (total <= resultLimit) return;
   // 下に近づいたら続きを足す。止まって見えたときのために、押せるボタンにもしておく
   const more = button("text wide", "", () => {
@@ -3997,6 +4435,21 @@ for (const [list, field] of [["results", "query"], ["trips", "unit-query"], ["tr
   $(list).addEventListener("touchmove", () => { if (document.activeElement === $(field)) { if (field === "query") keepWord(); $(field).blur(); } }, { passive: true });
 }
 $("search-form").addEventListener("submit", (e) => { e.preventDefault(); keepWord(); $("query").blur(); });
+
+/* 「‹」「›」で日や年を変える画面は、どれも左右に払っても変えられる */
+for (const [page, list, prev, next, name] of [
+  ["sameday", "sameday-list", "sameday-prev", "sameday-next", (way) => { const [m, d] = addDays(`2024-${sameDay}`, way).slice(5).split("-").map(Number); return `${m}月${d}日`; }],
+  ["year", "year-body", "year-prev", "year-next", (way) => `${Number(yearOpen) + way}年`],
+  ["month", "month-grid", "prev-year", "next-year", (way) => `${parseInt($("month-title").textContent, 10) + way}年`],
+]) {
+  const sign = el("p", "");
+  sign.id = `${page}-sign`;
+  sign.hidden = true;
+  sign.setAttribute("aria-hidden", "true");
+  $(page).append(sign);
+  const of = (way) => $(way < 0 ? prev : next);
+  sideTurn($(list), sign, { usable: () => true, name: (way) => (of(way).disabled ? "" : name(way)), go: (way) => of(way).click() });
+}
 
 /* ---------- 週・月を左右にめくる。上下で週とカレンダーを切り替える ---------- */
 
@@ -4174,41 +4627,71 @@ const backupPhotos = (entries, trips) => [
 ];
 const extension = (blob) => blob.type === "image/webp" ? ".webp" : ".jpg";
 
+let readyBackup = null; // 作り終えて、保存先を選んでもらうのを待っている控え { file, done: 渡せたときの知らせ }
+const EXPORT_WORD = "控えを書き出す";
+/** 渡せたと分かったときだけ、書き出した日を残す */
+async function giveBackup() {
+  const { file, done } = readyBackup;
+  const how = await handOver(file);
+  if (how === "later") { // 作るのに時間がかかると、iPhone は「押した直後」とみなさず、共有の画面を出さない。もう一度押してもらう
+    $("export").textContent = "保存先を選ぶ";
+    return toast("控えができました。「保存先を選ぶ」を押してください。");
+  }
+  if (!how) { $("export").textContent = "保存先を選ぶ"; return; } // 取りやめた。もう一度押せば、作り直さずに選べる
+  readyBackup = null;
+  $("export").textContent = EXPORT_WORD;
+  keepSetting(BACKUP_KEY, todayKey());
+  renderBackupState();
+  toast(done);
+}
+$("backup-page").addEventListener("close", () => { if (readyBackup) { readyBackup = null; $("export").textContent = EXPORT_WORD; } });
+
 $("export").addEventListener("click", async () => {
+  if (readyBackup) return giveBackup();
   if (!entries.length && !trips.length) return toast("まだ日記がありません。");
   $("export").disabled = true;
   try {
     const json = JSON.stringify({ app: "nikki", format: 1, exportedAt: new Date().toISOString(), entries, trips, spots: savedSpots, skips, look: { layout, newestFirst } }, null, 2);
     const files = [{ name: "nikki.json", blob: new Blob([json]) }];
     let missing = 0, small = 0, offline = false;
-    for (const { id, name } of backupPhotos(entries, trips)) {
+    const photos = backupPhotos(entries, trips);
+    for (const [i, { id, name }] of photos.entries()) {
+      if (i % 50 === 0 && i) { $("export").textContent = `写真を集めています…（${i}/${photos.length}枚）`; await new Promise((r) => setTimeout(r)); }
       const photo = await db.get("photos", id);
       if (!photo) { missing++; continue; }
       // 容量のために外してある大きい版は、クラウドから取り寄せて入れる
       if (!photo.full && !offline) {
-        $("export").textContent = "写真を取り寄せています…";
-        const { blob, stop } = await fetchFull(id);
-        photo.full = blob;
-        offline = !!stop;
+        $("export").textContent = `写真を取り寄せています…（${i + 1}/${photos.length}枚）`;
+        let got = await fetchFull(id);
+        // 1回途切れただけで、残りを全部あきらめない
+        for (const rest of [2000, 5000, 10000]) {
+          if (!got.stop || syncState.phase !== "on") break;
+          await new Promise((r) => setTimeout(r, rest));
+          got = await fetchFull(id);
+        }
+        photo.full = got.blob;
+        offline = !!got.stop;
       }
       if (photo.full) files.push({ name: "photos/" + name + extension(photo.full), blob: photo.full }); else small++;
       files.push({ name: "thumbs/" + name + extension(photo.thumb), blob: photo.thumb });
     }
     const file = new File([await makeZip(files)], `nikki_${todayKey()}.zip`, { type: "application/zip" });
-    if (!(await handOver(file))) return;
-    keepSetting(BACKUP_KEY, todayKey());
-    renderBackupState();
-    toast(missing ? `書き出しましたが、写真${missing}枚が見つからず入れられませんでした。` : small ? `書き出しましたが、写真${small}枚は小さい版だけです。つながる所でもう一度書き出すと、大きい版も入ります。` : `${countText(entries, trips, spots)}を書き出しました`);
+    readyBackup = { file, done: missing ? `書き出しましたが、写真${missing}枚が見つからず入れられませんでした。` : small ? `書き出しましたが、写真${small}枚は小さい版だけです。つながる所でもう一度書き出すと、大きい版も入ります。` : `${countText(entries, trips, spots)}を書き出しました` };
+    $("export").textContent = EXPORT_WORD;
+    $("export").disabled = false;
+    if (!$("backup-page").open) { readyBackup = null; return toast("控えの画面を閉じたので、書き出しをやめました。"); }
+    await giveBackup();
   } catch (err) {
     console.error(err);
-    toast("控えを作れませんでした。");
+    readyBackup = null;
+    $("export").textContent = EXPORT_WORD;
+    toast(/too large/.test(err?.message) ? "写真が多すぎて、1つの控えにまとめられませんでした。" : "控えを作れませんでした。");
   } finally {
-    $("export").textContent = "控えを書き出す";
     $("export").disabled = false;
   }
 });
 
-/** 渡せたら true、共有の画面で取りやめたら false */
+/** 渡せたら true、共有の画面で取りやめたら false、もう一度押してもらう必要があれば "later" */
 async function handOver(file) {
   // iPhone はホーム画面から開くとダウンロードが効かないことがあるので、共有の画面を使う。Android はダウンロード
   if (/iPhone|iPad/.test(navigator.userAgent) && navigator.canShare?.({ files: [file] })) {
@@ -4217,6 +4700,7 @@ async function handOver(file) {
       return true;
     } catch (err) {
       if (err.name === "AbortError") return false;
+      if (err.name === "NotAllowedError") return "later";
     }
   }
   const a = el("a");
@@ -4236,6 +4720,8 @@ const isFix = (f) => f && typeof f.from === "string" && f.from && typeof f.to ==
 const cleanFixes = (list) => (Array.isArray(list) ? list.filter(isFix).map(({ from, to, kept, done }) => ({ from, to, ...(kept === true && { kept }), ...(done === true && { done }) })) : []);
 const isTrip = (x) => x && typeof x.id === "string" && x.id && typeof x.title === "string" && x.title &&
   isDateKey(x.start) && isDateKey(x.end) && x.start <= x.end && Number.isFinite(x.updatedAt);
+
+const isTowns = (x) => !!x && typeof x === "object" && !Array.isArray(x) && Object.entries(x).every(([day, code]) => isDateKey(day) && /^(?:\d{5})?$/.test(code));
 
 const isName = (n) => typeof n === "string" && [...n.trim()].length >= MIN_NAME;
 const isSpot = (x) => x && typeof x.id === "string" && x.id && isName(x.name) &&
@@ -4257,15 +4743,19 @@ $("import-file").addEventListener("change", (e) => {
 
 async function importBackup(file) {
   const fresh = !entries.length; // 日記がまだ無い端末なら、引き継ぎとして見た目も移す
-  let zip, newEntries, newTrips, newSpots, newSkips, look, nFixes = 0;
+  let zip, newEntries, newTrips, newSpots, newSkips, look, nFixes = 0, odd = 0;
   try {
     zip = await readZip(file);
     const data = JSON.parse(new TextDecoder().decode(await zip.get("nikki.json")()));
-    if (data.app !== "nikki" || !data.entries.every(isEntry) || !data.trips.every(isTrip) || !data.spots.every(isSpot)) throw new Error("not a nikki backup");
+    if (data.app !== "nikki" || ![data.entries, data.trips, data.spots].every(Array.isArray)) throw new Error("not a nikki backup");
+    // 形のおかしいものが混ざっていても、そこだけ飛ばして、残りは戻す
+    const good = (list, is) => { const ok = list.filter(is); odd += list.length - ok.length; return ok; };
+    [data.entries, data.trips, data.spots] = [good(data.entries, isEntry), good(data.trips, isTrip), good(data.spots, isSpot)];
+    if (odd && !data.entries.length && !data.trips.length && !data.spots.length) throw new Error("not a nikki backup");
     look = data.look;
     newEntries = newerThan(entries, data.entries)
       .map(({ id, date, time, timeSet, text, photos, star, tour, fixes, spent, poop, createdAt, updatedAt }) => withFixes({ id, date, time, ...(timeSet === true && { timeSet }), text, photos: photos.map(({ id, w, h, inside, face, taken }) => ({ id, w, h, ...(isTaken(taken) && { taken }), ...(inside === true && { inside }), ...(face === true && { face }) })), ...(star === true && { star }), ...((tour === "no" || isDateKey(tour)) && { tour }), ...(cleanSpent(spent).length && { spent: cleanSpent(spent) }), ...(typeof poop === "boolean" && { poop }), createdAt, updatedAt }, cleanFixes(fixes)));
-    newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, coverPhoto, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), ...(isPhoto(coverPhoto) && coverPhoto.id === cover && { coverPhoto: { id: cover, w: coverPhoto.w, h: coverPhoto.h } }), updatedAt }));
+    newTrips = newerThan(trips, data.trips).map(({ id, title, start, end, startTime, endTime, cover, coverPhoto, towns, updatedAt }) => ({ id, title, start, end, ...(isTime(startTime) && { startTime }), ...(isTime(endTime) && { endTime }), ...(isPhotoId(cover) && { cover }), ...(isPhoto(coverPhoto) && coverPhoto.id === cover && { coverPhoto: { id: cover, w: coverPhoto.w, h: coverPhoto.h } }), ...(isTowns(towns) && { towns }), updatedAt }));
     // 別の端末で同じ名前を登録していたら、今あるほうを使う
     newSpots = newerThan(savedSpots, data.spots)
       .filter((x) => { const s = findByName(x.name); return !s || s.auto || s.id === x.id; })
@@ -4286,49 +4776,72 @@ async function importBackup(file) {
     console.error(err);
     return toast("このファイルは、にっきの控えとして読めませんでした。");
   }
-  if (!newEntries.length && !newTrips.length && !newSpots.length && !newSkips.length) return toast("新しく読み込むものはありませんでした。");
-  // 同期したあとの端末に無いものは、消したものかもしれない。控えから戻すときは「いま戻した」ことにして、消した知らせに負けないようにする
-  if (hasSynced()) {
-    const back = (current, list) => { const known = new Set(current.map((x) => x.id)); return list.map((x) => (known.has(x.id) ? x : revived(x))); };
-    [newEntries, newTrips, newSpots, newSkips] = [back(entries, newEntries), back(trips, newTrips), back(savedSpots, newSpots), back(skips, newSkips)];
-  }
   $("import").disabled = true;
-  let missing = 0;
-  const ok = await attempt(async () => {
-    const have = new Set(await db.getKeys("photos"));
-    for (const { id, name } of backupPhotos(newEntries, newTrips)) {
-      if (have.has(id)) continue;
-      const read = async (folder) => {
-        const bytes = await (zip.get(folder + name + ".webp") ?? zip.get(folder + name + ".jpg"))?.();
-        return bytes && new Blob([bytes], { type: imageType(bytes) });
-      };
-      const [full, thumb] = [await read("photos/"), await read("thumbs/")];
-      if (!thumb) { missing++; continue; }
-      await db.put("photos", { id, thumb, ...(full && { full }) }); // 大きい版を入れられなかった控えもある
+  try { await bringIn(); } finally { $("import").disabled = false; }
+
+  async function bringIn() {
+    const nothingNew = !newEntries.length && !newTrips.length && !newSpots.length && !newSkips.length;
+    // 同期したあとの端末に無いものは、消したものかもしれない。控えから戻すときは「いま戻した」ことにして、消した知らせに負けないようにする
+    if (hasSynced() || await db.getSync("synced")) { // 共有から開いたときは、まだ同期が始まっていない
+      const back = (current, list) => { const known = new Set(current.map((x) => x.id)); return list.map((x) => (known.has(x.id) ? x : revived(x))); };
+      [newEntries, newTrips, newSpots, newSkips] = [back(entries, newEntries), back(trips, newTrips), back(savedSpots, newSpots), back(skips, newSkips)];
     }
-    await db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots, skips: newSkips });
-  });
-  $("import").disabled = false;
-  if (!ok) return;
-  entries = merge(entries, newEntries);
-  trips = merge(trips, newTrips);
-  skips = merge(skips, newSkips);
-  setSpots(merge(savedSpots, newSpots));
-  if (fresh && look && Object.hasOwn(LAYOUTS, look.layout)) {
-    layout = look.layout;
-    newestFirst = look.newestFirst === true;
-    keepSetting("nikki-layout", layout);
-    keepSetting("nikki-order", newestFirst ? "new" : "old");
-    applyLayout();
+    // 日記を先に入れる。写真の途中で空きが無くなったり、壊れた写真があったりしても、文は残るように
+    if (!nothingNew && !(await attempt(() => db.putAll({ entries: newEntries, trips: newTrips, spots: newSpots, skips: newSkips })))) return;
+    entries = merge(entries, newEntries);
+    trips = merge(trips, newTrips);
+    skips = merge(skips, newSkips);
+    setSpots(merge(savedSpots, newSpots));
+    if (!nothingNew) refresh(); // 写真を入れ終わるのを待たずに、文を読めるようにする
+    if (zip.size > 100) toast("写真を入れています。このまま少しお待ちください。");
+    const { back, missing, broken, full } = await photosFrom(zip, newEntries, newTrips);
+    if (nothingNew && !back) return toast(full ? "端末の空きが足りないため、写真を戻せませんでした。" : "新しく読み込むものはありませんでした。");
+    if (fresh && look && Object.hasOwn(LAYOUTS, look.layout)) {
+      layout = look.layout;
+      newestFirst = look.newestFirst === true;
+      keepSetting("nikki-layout", layout);
+      keepSetting("nikki-order", newestFirst ? "new" : "old");
+      applyLayout();
+    }
+    refresh();
+    navigator.storage?.persist?.().catch(() => {});
+    if (nFixes) return toast(`打ち間違いの候補${nFixes}件を読み込みました`, "見る", () => {
+      for (const d of document.querySelectorAll("dialog[open]")) d.close();
+      $("open-trips").click();
+      $("tab-fixes").click();
+    });
+    const notes = [missing && `写真${missing}枚は控えに入っていませんでした`, broken && `写真${broken}枚は壊れていて読めませんでした`, odd && `読めない記録${odd}件を飛ばしました`, full && "端末の空きが足りず、写真の一部を入れられませんでした"].filter(Boolean);
+    toast((nothingNew ? `写真${back}枚を戻しました` : `${countText(newEntries, newTrips, newSpots.filter((s) => !s.hidden))}を読み込みました`) + (notes.length ? `（${notes.join("。")}）` : ""));
   }
-  refresh();
-  navigator.storage?.persist?.().catch(() => {});
-  if (nFixes) return toast(`打ち間違いの候補${nFixes}件を読み込みました`, "見る", () => {
-    for (const d of document.querySelectorAll("dialog[open]")) d.close();
-    $("open-trips").click();
-    $("tab-fixes").click();
-  });
-  toast(`${countText(newEntries, newTrips, newSpots.filter((s) => !s.hidden))}を読み込みました` + (missing ? `（写真${missing}枚は控えに入っていませんでした）` : ""));
+}
+
+/** 控えの写真のうち、この端末に無いものと、大きい版が欠けているものを入れる。前からある日記の写真も見る（写真だけを失った端末を戻せるように）。
+    日記の日時を直すと控えの中での名前と合わなくなるので、写真の id で探す */
+async function photosFrom(zip, newEntries, newTrips) {
+  const byId = { "photos/": new Map(), "thumbs/": new Map() };
+  for (const [name, read] of zip) {
+    const m = name.match(/^(photos\/|thumbs\/).*_(\d+-\w+)\.\w+$/);
+    if (m) byId[m[1]].set(m[2], read);
+  }
+  const had = new Map((await db.getInParts("photos")).map((p) => [p.id, !!p.full]));
+  const fresh = new Set(backupPhotos(newEntries, newTrips).map((p) => p.id));
+  const out = { back: 0, missing: 0, broken: 0, full: false };
+  for (const id of new Set(backupPhotos(entries, trips).map((p) => p.id))) {
+    if (had.get(id)) continue;
+    const read = async (folder) => {
+      const bytes = await byId[folder].get(id)?.();
+      return bytes && new Blob([bytes], { type: imageType(bytes) });
+    };
+    if (!byId["thumbs/"].has(id) || (had.has(id) && !byId["photos/"].has(id))) { if (fresh.has(id) && !had.has(id)) out.missing++; continue; }
+    let thumb, big, bad = false;
+    try { thumb = await read("thumbs/"); } catch (err) { console.error(err); bad = true; }
+    try { big = await read("photos/"); } catch (err) { console.error(err); bad = true; } // 小さい版だけでも戻す
+    if (bad) out.broken++;
+    if (!thumb || (had.has(id) && !big)) continue;
+    try { await db.put("photos", { id, thumb, ...(big && { full: big }) }); out.back++; } catch (err) { console.error(err); out.full = true; break; }
+  }
+  if (out.back) recheckCloud(); // クラウドからも無くなっていれば、送り直す
+  return out;
 }
 
 /* ---------- 共有 ---------- */
@@ -4347,6 +4860,7 @@ async function takeShared() {
   if (backup) return importBackup(backup);
   if (text) {
     $("draft").value = [$("draft").value.trimEnd(), text].filter(Boolean).join("\n");
+    draftGuard.start($("draft").value, { forget: false });
     when ??= clockNow();
     renderWhen();
     fitDraft();
@@ -4396,6 +4910,7 @@ window.addEventListener("hashchange", () => {
 
 let fitted = 0;
 let fittedWidth = 0;
+let tallest = 0, tallestWidth = 0; // いまの幅で、いちばん高かったときの画面
 let leaving = 0;
 let lowest = 0; // キーボードが出ていた間の、いちばん低い高さ。少しずつ閉じていく端末でも、閉じたと分かるように
 /** キーボードが閉じたのに、入力欄から離れていないことがある（Android の「戻る」、ATOK などの「×」）。こちらで離れて、1行の帯へ戻す */
@@ -4415,7 +4930,10 @@ function fitViewport() {
   root.style.setProperty("--top", `${vv.offsetTop}px`);
   root.style.setProperty("--height", `${vv.height}px`);
   root.style.setProperty("--kb", `${kb}px`);
-  root.classList.toggle("kb", full - vv.height > 80);
+  // iOS 27 は、キーボードが出ると画面そのものが縮み、full との差が出ない。いちばん高かったときと比べる
+  if (vv.width !== tallestWidth) [tallest, tallestWidth] = [0, vv.width];
+  tallest = Math.max(tallest, full);
+  root.classList.toggle("kb", full - vv.height > 80 || (APPLE && tallest - vv.height > 180));
   // 見える高さが変わったときだけ合わせ直す（上へ送って読み返しているときに、下へ戻さないため）
   if (vv.height === fitted) return;
   clearTimeout(leaving);
@@ -4550,7 +5068,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   // 日付が変わってから開いたら、今日へ進める（ほかの日を見ていたときはそのまま）
   followToday();
-  if (when && draftEmpty() && ((waiting && !when.picked) || Date.now() - when.at > 180000)) when = clockNow(); // 開いたまま離れていた空の欄
+  if (when && draftEmpty() && !when.picked && (waiting || Date.now() - when.at > 180000)) when = clockNow(); // 開いたまま離れていた空の欄
   tidyDraft();
   renderWhen();
   load();
@@ -4565,6 +5083,7 @@ try {
   setDraftStar(localStorage.getItem(DRAFT_STAR_KEY) === "1");
   when = JSON.parse(localStorage.getItem(DRAFT_WHEN_KEY)); // 下の set が下書きを書き直すので、先に読む
   draftPhotos.set(JSON.parse(localStorage.getItem(DRAFT_PHOTOS_KEY)) ?? []);
+  draftGuard.start($("draft").value, { forget: false });
 } catch { /* 下書きなし */ }
 fitViewport();
 fitDraft();
@@ -4579,16 +5098,21 @@ load().then(async (ok) => {
   if (!ok) return;
   toLatest();
   offerKeptEdit();
-  await takeShared();
-  await findRest();
-  // 写真の掃除は、控えではなく元の日記を見てから（控えに漏れがあると、使っている写真まで消してしまうため）
-  const { all, wrong } = await db.checkEntries();
-  if (wrong) await load();
-  await sweep(new Set([...[...all, ...entries].flatMap((e) => e.photos ?? []), ...trips.map(ownCover).filter(Boolean), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
+  // どれかでつまずいても、同期は始める
+  await takeShared().catch(console.error);
+  await findRest().catch(console.error);
+  await tidyPhotos().catch(console.error);
+  if (weatherOnUse()) openTowns().catch(console.error); // 開いたときに、待たずに出せるように
   // 掃除が済んでから始める（同期で届いた写真を、使っていないものと間違えて消さないように）
   await startSyncUi(toast, { pulled: load, photo: arrived, trimmed: refreshStorage, open: openSync, changed() { watchUnsent(); driveChanged(); },
     driveLinked() { openStorage(); toast("つながりました。写真を写し始めます"); }, driveFailed(why) { openStorage(); toast(why); } });
 }).catch(console.error);
+/** 使っていない写真の掃除は、控えではなく元の日記を見てから（控えに漏れがあると、使っている写真まで消してしまうため） */
+async function tidyPhotos() {
+  const { all, wrong } = await db.checkEntries();
+  if (wrong) await load();
+  await sweep(new Set([...[...all, ...entries, ...(await goneEntries()).map((x) => x.entry)].flatMap((e) => e.photos ?? []), ...trips.map(ownCover).filter(Boolean), ...draftPhotos.list, ...(keptEdit()?.photos ?? [])].map((p) => p.id)));
+}
 
 // 手元で直しているときは古いファイルが出ないよう登録しない（試すときは ?sw を付ける）
 const local = ["localhost", "127.0.0.1"].includes(location.hostname);

@@ -6,7 +6,7 @@ import * as db from "./db.js";
 import * as box from "./crypto.js";
 import * as drive from "./drive.js";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
-import { imageType, ownCover, sizeOf, usage, limitBytes, oldestSeen, forgetSeen } from "./photos.js";
+import { imageType, ownCover, sizeOf, usage, limitBytes, oldestSeen, forgetSeen, isFresh, fullRoom } from "./photos.js";
 
 const AUTH_KEY = "nikki-auth"; // 同じアドレスで動く ikitai とは、ログインを分ける
 const ACCOUNT_KEY = "nikki-account";
@@ -14,7 +14,7 @@ const TRACK_KEY = "nikki-sync-user";
 const BUCKET = "nikki-photos";
 
 /** phase: loading（確認中）/ off（ログインしていない）/ setup（合言葉を決める）/ locked（合言葉を入れる）/ on（同期中） */
-export const state = { phase: "loading", email: "", running: false, okAt: 0, error: "", pending: 0, photosLeft: 0, photosMissing: 0, unreadable: 0, waiting: 0, lost: false, driveLost: false, moveLeft: 0 };
+export const state = { phase: "loading", email: "", running: false, okAt: 0, error: "", pending: 0, photosLeft: 0, photosMissing: 0, fullLost: 0, unreadable: 0, waiting: 0, lost: false, driveLost: false, moveLeft: 0 };
 let hooks = { changed() {}, pulled() {}, photo() {} };
 const set = (patch) => { Object.assign(state, patch); hooks.changed(); };
 
@@ -196,8 +196,14 @@ export const changePhrase = (phrase) => say(async () => {
 /** クラウドに預けた分を全部消して、ログアウトする。端末の日記は残る */
 export const deleteCloud = () => say(async () => {
   if (!(await alive())) return "ログインし直してください。";
+  await wipeCloud();
+});
+const WIPE_KEY = "nikki-wiping"; // 消している途中の印。写真が多いと時間がかかるので、途中で閉じても、次に開いたときに続きをする
+const isWiping = () => !!uid && read(WIPE_KEY) === uid;
+async function wipeCloud() {
   await navigator.locks.request("nikki-sync", () => navigator.locks.request("nikki-photos", async () => {
-    if (state.phase === "on") await bringBack();
+    if (state.phase === "on" && !isWiping()) await bringBack();
+    write(WIPE_KEY, uid);
     must(await client.from("nikki_items").delete().eq("user_id", uid));
     if (await drive.ready()) {
       await drive.remove([...(await drive.all()).keys()]);
@@ -207,11 +213,12 @@ export const deleteCloud = () => say(async () => {
     must(await client.from("nikki_keys").delete().eq("user_id", uid));
     await db.clearSync();
     write(TRACK_KEY, null);
+    write(WIPE_KEY, null);
     keys = null;
     synced = false;
   }));
   await signOut();
-});
+}
 
 /* ---------- 日記・まとめ・スポット ---------- */
 
@@ -311,7 +318,8 @@ export async function syncNow() {
   set({ running: true });
   let ok = false;
   try {
-    ok = await navigator.locks.request("nikki-sync", async () => {
+    if (isWiping()) { if (await alive()) await wipeCloud(); }
+    else ok = await navigator.locks.request("nikki-sync", async () => {
       let go;
       do { again = false; go = await runOnce(); } while (go && again);
       return go;
@@ -323,6 +331,7 @@ export async function syncNow() {
   }
   set({ running: false, pending: await db.count("outbox") });
   if (ok) syncPhotos();
+  if (ok && again) schedule(); // 終わりぎわに書いた分を、取りこぼさない
   return ok;
 }
 
@@ -447,6 +456,37 @@ async function cloudFiles() {
   return out;
 }
 
+const CHECK_KEY = "nikki-cloud-check"; // { uid, at, drive }。さいごに、写真がクラウドにあるかを確かめたとき
+/** 控えから写真を戻したときなど、次の同期で確かめ直す */
+export const recheckCloud = () => { const last = read(CHECK_KEY); if (last) write(CHECK_KEY, { ...last, at: 0 }); };
+/** 1日に1回、「クラウドにある」と印を付けた写真が、ほんとうにあるかを確かめる。無ければ印を外して、あとの流れで送り直す。
+    Googleドライブの画面で消したときや、別の端末が片づけたあとに日記が戻ったときのため */
+async function checkCloud() {
+  const last = read(CHECK_KEY)?.uid === uid ? read(CHECK_KEY) : null;
+  if (last?.lost && !state.fullLost) set({ fullLost: last.lost });
+  if (last && Math.abs(Date.now() - last.at) < 86400000) return;
+  const onDrive = await driveReady();
+  if (!onDrive && (state.driveLost || last?.drive)) return; // ドライブが見えないだけで、写真はある
+  const marks = (await db.getKeys("sync")).filter((k) => k.startsWith("up:")).map((k) => k.slice(3));
+  let lost = 0; // 大きい版が、ここにもクラウドにも無い写真
+  if (marks.length) {
+    if (onDrive) await drive.all(true);
+    const cloud = await cloudFiles(), used = await usedPhotos();
+    const full = new Map((await db.getInParts("photos")).map((p) => [p.id, !!p.full]));
+    const again = [];
+    for (const id of marks) {
+      if (!used.has(id)) continue;
+      const name = await cloudName(id);
+      if (cloud.has(name + ".f") && cloud.has(name + ".t")) continue;
+      if (full.get(id)) again.push(flag(id));
+      else if (!cloud.has(name + ".f")) lost++;
+    }
+    if (again.length) await db.removeSync(again);
+  }
+  set({ fullLost: lost });
+  write(CHECK_KEY, { uid, at: Date.now(), drive: onDrive, lost });
+}
+
 /** クラウドで写真が使っている量 { old, drive, space, copied }。ドライブにつないでいなければ drive は null。調べられないときは null */
 export async function cloudUsage() {
   if (state.phase !== "on" || navigator.onLine === false) return null;
@@ -529,15 +569,18 @@ async function trim() {
   const limit = limitBytes();
   if (bytes <= limit) return;
   const marks = new Set(await db.getKeys("sync"));
-  const able = oldestSeen(list.filter((p) => p.full && marks.has(flag(p.id))));
+  const able = oldestSeen(list.filter((p) => p.full && marks.has(flag(p.id)) && !isFresh(p))); // この30日に入れた写真は外さない
   if (!able.length) return;
+  if (await driveReady()) await drive.all(true); // 覚えている一覧は、ドライブで消したことを知らない
   const cloud = await cloudFiles();
   const gone = [];
+  let fulls = list.reduce((n, p) => n + (p.full?.size ?? 0), 0);
   for (const p of able) {
-    if (bytes <= limit * ROOM) break;
+    if (bytes <= limit * ROOM || fulls <= fullRoom()) break; // 小さい版だけで上限に近くても、よく見る写真の大きい版は残す
     if (cloud.get((await cloudName(p.id)) + ".f") !== p.full.size + SEAL) continue;
     gone.push(p.id);
     bytes -= p.full.size;
+    fulls -= p.full.size;
   }
   await db.dropFull(gone);
   forgetSeen(gone);
@@ -548,6 +591,8 @@ const ROOM = 0.9; // 1枚入れるたびに外すことにならないよう、�
 /** 使っている写真の id。カメラロールから選んだ表紙のあとに、新しい日記の写真から並べる */
 const photosIn = (entries, trips) => new Set([...trips.map(ownCover).filter(Boolean), ...entries.sort((a, b) => b.date.localeCompare(a.date)).flatMap((e) => e.photos)].map((p) => p.id));
 const usedPhotos = async () => photosIn(await db.getEntries(), await db.getAll("trips"));
+/** 「最近消した日記」の写真。戻せる間は、クラウドからも消さない */
+const gonePhotos = async () => new Set((await db.getAll("gone")).flatMap((x) => x.entry.photos).map((p) => p.id));
 /** 写真を消す前に使う。iPhone では遅いが、控えではなく元の日記を見る（控えに漏れがあると、使っている写真まで消してしまうため） */
 const surelyUsed = async () => photosIn(await db.getAll("entries"), await db.getAll("trips"));
 
@@ -587,6 +632,8 @@ async function syncPhotos() {
   let done = false;
   try {
     await navigator.locks.request("nikki-photos", async () => {
+      let broken = null; // 1枚だけの問題。片づけなど、ほかの仕事は済ませてから知らせる
+      if (state.phase === "on") await checkCloud();
       do {
         photosAgain = false;
         const forKey = keyId;
@@ -626,14 +673,15 @@ async function syncPhotos() {
           if (!on()) return false;
           try { await sendFresh(taken, on); } catch (e) { failed ??= e; if (isNetwork(e)) return false; }
         });
-        if (failed) throw failed;
+        if (failed && isNetwork(failed)) throw failed;
+        broken = failed;
         if (state.phase !== "on" || keyId !== forKey) return;
         set({ photosMissing: missing });
         // 日記や表紙から外して1日たち、この端末から掃除した写真は、クラウドからも消す
         let gone = [...up].filter((id) => !used.has(id) && !have.has(id));
         if (gone.length) {
-          const sure = await surelyUsed();
-          gone = gone.filter((id) => !sure.has(id));
+          const sure = await surelyUsed(), kept = await gonePhotos();
+          gone = gone.filter((id) => !sure.has(id) && !kept.has(id));
         }
         for (let i = 0; i < gone.length; i += 100) {
           const part = gone.slice(i, i + 100);
@@ -644,6 +692,7 @@ async function syncPhotos() {
       } while (photosAgain);
       await copyToDrive();
       if (checkSize) { checkSize = false; await trim(); }
+      if (broken) throw broken;
     });
     done = true;
   } catch (e) {

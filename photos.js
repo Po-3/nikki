@@ -124,6 +124,10 @@ export const limitMB = () => {
 };
 export const setLimit = (n) => { try { localStorage.setItem(LIMIT_KEY, n); } catch { /* 次に開くと元に戻る */ } };
 export const limitBytes = () => limitMB() * MB;
+/** 大きい版を残すかを決めるときの、外さない分。小さい版が増えただけで、撮ったばかりの写真まで外さないように */
+export const FRESH_DAYS = 30;
+export const isFresh = (p) => Date.now() - parseInt(p.id, 10) < FRESH_DAYS * DAY;
+export const fullRoom = () => limitBytes() / 4; // 大きい版のために、最低でも残す量
 
 export const sizeOf = (p) => (p.full?.size ?? 0) + p.thumb.size;
 

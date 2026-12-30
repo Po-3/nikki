@@ -1,12 +1,12 @@
 // 日記はこの端末の中（IndexedDB）に保存する。同期を使うときも、ここにあるものが元になる。
 const DB_NAME = "nikki";
-const STORES = { entries: "id", trips: "id", spots: "id", skips: "id", photos: "id", outbox: "key", sync: "id" };
+const STORES = { entries: "id", trips: "id", spots: "id", skips: "id", photos: "id", outbox: "key", sync: "id", gone: "id", weather: "id" };
 export const ITEM_STORES = ["entries", "trips", "spots", "skips"];
 let opening;
 
 function open() {
   opening ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 7);
+    const req = indexedDB.open(DB_NAME, 8);
     req.onupgradeneeded = () => {
       for (const [name, keyPath] of Object.entries(STORES)) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath });
@@ -38,7 +38,7 @@ async function run(stores, mode, work) {
   return new Promise((resolve, reject) => {
     const out = work(tx);
     tx.oncomplete = () => resolve(typeof out === "function" ? out() : out?.result);
-    tx.onerror = tx.onabort = () => reject(tx.error);
+    tx.onerror = tx.onabort = (e) => reject(tx.error ?? e?.target?.error ?? new Error("save failed")); // 要求の失敗が届いた時点では、tx.error はまだ空のことがある
   });
 }
 
@@ -227,7 +227,7 @@ export const sent = (items) => run("outbox", "readwrite", (tx) => {
  * クラウドから来たものを、端末の中と突き合わせて書く。あとから変えたほうが勝つ。変わった件数を返す。
  * rows: [{ store, id, at, removed, item }]。first なら、端末にしか無いものを全部「まだ送っていない」に足す
  */
-export const applyRemote = (rows, first) => run(withPack([...ITEM_STORES, "outbox"], true), "readwrite", (tx) => {
+export const applyRemote = (rows, first) => run(withPack([...ITEM_STORES, "outbox", "gone"], true), "readwrite", (tx) => {
   let n = 0;
   const touched = [];
   const box = tx.objectStore("outbox");
@@ -239,8 +239,18 @@ export const applyRemote = (rows, first) => run(withPack([...ITEM_STORES, "outbo
       const mine = ob.result?.removed ? ob.result.at : cur.result?.updatedAt ?? -1;
       if (r.at > mine || (r.at === mine && !ob.result && !r.removed)) {
         const before = n;
-        if (r.removed) { if (cur.result) { store.delete(r.id); n++; } }
-        else if (JSON.stringify(cur.result) !== JSON.stringify(r.item)) { store.put(r.item); n++; }
+        if (r.removed) {
+          if (cur.result) {
+            store.delete(r.id);
+            n++;
+            // ほかの端末で消した日記も「最近消した日記」へ。写真を、こちらから先にクラウドから消してしまわないためでもある
+            if (r.store === "entries") tx.objectStore("gone").put({ id: r.id, entry: cur.result, at: Date.now() });
+          }
+        } else if (JSON.stringify(cur.result) !== JSON.stringify(r.item)) {
+          store.put(r.item);
+          n++;
+          if (r.store === "entries") tx.objectStore("gone").delete(r.id); // 戻された
+        }
         if (n > before && r.store === "entries") touched.push(r.id);
         if (ob.result) box.delete(ob.result.key);
       } else if (r.at < mine && !ob.result) {
@@ -258,3 +268,10 @@ export const applyRemote = (rows, first) => run(withPack([...ITEM_STORES, "outbo
   }
   return () => { if (n) writes++; return n; };
 });
+
+/* 天気。受け取った分を、市区町村と月ごとに残す */
+export const keepWeather = (rec) => run("weather", "readwrite", (tx) => tx.objectStore("weather").put(rec));
+
+/* 最近消した日記。この端末だけに置く */
+export const keepGone = (entry) => run("gone", "readwrite", (tx) => tx.objectStore("gone").put({ id: entry.id, entry, at: Date.now() }));
+export const dropGone = (ids) => run("gone", "readwrite", (tx) => { ids.forEach((id) => tx.objectStore("gone").delete(id)); });

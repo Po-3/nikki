@@ -83,7 +83,7 @@ export async function all(fresh = false) {
     for (const f of part.files) found.has(f.name) ? extra.push(f.id) : found.set(f.name, { id: f.id, size: Number(f.size) });
     page = part.nextPageToken;
   } while (page);
-  if (fresh) files.clear();
+  if (fresh) { files.clear(); folderId = null; } // 置き場所のフォルダも、消されているかもしれないので探し直す
   for (const [name, f] of found) files.set(name, f);
   complete = true;
   for (const id of extra) await erase(id).catch(console.error);
