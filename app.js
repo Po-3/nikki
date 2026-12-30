@@ -3740,7 +3740,7 @@ function showCopied() {
   const rest7 = uncopied();
   if (rest7.length) {
     const line = el("p", "uncopied");
-    line.append("写し残し", ...rest7.map(([d, n]) => { const b = button("", `${formatDate(d)}の写し残し${n}件へ`, () => { copyDay = d; renderCopying(); toCopied(); }); b.append(`${fromKey(d).getMonth() + 1}/${fromKey(d).getDate()}(${WEEKDAYS[fromKey(d).getDay()]})`, el("small", "", `${n}件`)); return b; }));
+    line.append("写し残し", ...rest7.map(([d, n]) => { const b = button("", `${formatDate(d)}の写し残し${n}件へ`, () => { moveCopying(d); toCopied(); }); b.append(`${fromKey(d).getMonth() + 1}/${fromKey(d).getDate()}(${WEEKDAYS[fromKey(d).getDay()]})`, el("small", "", `${n}件`)); return b; }));
     box.prepend(line);
   }
   rows[at]?.after(el("p", "copied", rest ? `ここまで写した・あと${rest}件` : "この日は、全部写しました"));
@@ -3759,9 +3759,14 @@ function copyBeside(way) {
   const days = [...writtenDays()].sort();
   return way < 0 ? days.findLast((d) => d < copyDay) : days.find((d) => d > copyDay);
 }
-function turnCopying(way) {
-  copyDay = copyBeside(way) ?? copyDay;
+/** 開いたまま、ほかの日へ移る。後ろの一覧も同じ日にして、閉じたときに、最後に見ていた日にいるようにする */
+function moveCopying(day) {
+  copyDay = day;
+  if (day !== selected) select(day);
   renderCopying();
+}
+function turnCopying(way) {
+  moveCopying(copyBeside(way) ?? copyDay);
   toCopied();
 }
 for (const [name, way] of [["prev", -1], ["next", 1]]) $(`copying-${name}`).addEventListener("click", () => turnCopying(way));
@@ -3863,7 +3868,7 @@ function spentBeside(way) {
   const [from, to] = poopDays(spentSpan, copyDay), written = [...writtenDays()].sort();
   return way < 0 ? written.findLast((d) => d < from) : written.find((d) => d > to && d <= todayKey());
 }
-function moveSpent(d) { copyDay = d; renderCopying(); showPart(".money"); }
+function moveSpent(d) { moveCopying(d); showPart(".money"); }
 /** 週・月・年の出費。日や月を押すと、そこへ移る */
 function spentLong(box) {
   const [from, to] = poopDays(spentSpan, copyDay), days = [];
@@ -4077,9 +4082,8 @@ const clockAt = (e) => { const [h, m] = timeOf(e).split(":").map(Number); return
 /** 日を押したら、その日を開く */
 function poopDay(day, n) {
   const b = button("", `${dayText(day)} ${n}回`, () => {
-    copyDay = day;
     poopSpan = "day";
-    renderCopying();
+    moveCopying(day);
     showPoop();
   });
   b.disabled = !n;
