@@ -556,10 +556,10 @@ function editTopic(key) {
   box.setSelectionRange(box.value.length, box.value.length);
 }
 /** 書いたものを残す。空にしたら、トピックの無い日にする（消さずに空で残し、自動で作り直されたり、別の端末から戻ったりしないように）。auto は、AI が出した1行のとき */
-async function saveTopic(key, words, auto) {
+async function saveTopic(key, words, auto, fresh) {
   const text = words.replace(/\s+/g, " ").trim(), before = topics.find((t) => t.id === key);
   if (text === (before?.text ?? "")) return true;
-  const from = remade?.key === key ? remade.line : before?.auto ?? auto;
+  const from = remade?.key === key ? remade.line : fresh ? auto : before?.auto ?? auto; // fresh は、空の日にまとめ直したとき。前に消した1行と比べて「直した」と数えないように
   const next = { id: key, text, ...(from !== undefined && { auto: from }), ...(!text && key >= todayKey() && { later: true }), updatedAt: stamp(before) };
   if (!(await attempt(() => db.put("topics", next)))) return false;
   topics = merge(topics, [next]);
@@ -730,9 +730,8 @@ let askedBy = "";                 // 送ってよいか聞いたあと、続け�
 let tapStop = null;               // まとめている途中の、やめるための手がかり
 function tapTopic(key) {
   if (gathering === key && tapStop) { tapStop.abort(); return editTopic(key); } // 待たずに自分で書く
-  const t = topics.find((x) => x.id === key), agreed = maySend();
-  const settled = t && !t.later; // もう入っている・消した・ネタが無いと決まった日。同じものを入れ直さない
-  if (key >= todayKey() || settled || tapMissed === key || gathering || !gistReady() || !linesOf(key).length || (!agreed && setting(DAY_KEY, "") === "off")) return editTopic(key);
+  const agreed = maySend();
+  if (key >= todayKey() || topicOf(key) || tapMissed === key || gathering || !gistReady() || !linesOf(key).length || (!agreed && setting(DAY_KEY, "") === "off")) return editTopic(key);
   if (agreed) gatherDay(key); else { askedBy = ""; $("day-ask").showModal(); }
 }
 async function gatherDay(key) {
@@ -749,7 +748,7 @@ async function gatherDay(key) {
     tapMissed = key;
     return toast(failed ? "いまはAIでまとめられませんでした" : "トピックになりそうなことが見つかりませんでした", "自分で書く", () => editTopic(key));
   }
-  if (!(await saveTopic(key, line, line))) return;
+  if (!(await saveTopic(key, line, line, true))) return;
   if (key !== selected) toast(`${dayText(key)}のトピックを入れました「${line}」`, "直す", () => editTopic(key));
 }
 $("day-yes").addEventListener("click", () => { keepSetting(DAY_KEY, "1"); $("day-ask").close(); if (askedBy !== "remake") return tapTopic(selected); editTopic(selected); remakeTopic(); });
