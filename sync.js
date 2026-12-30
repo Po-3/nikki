@@ -280,7 +280,10 @@ async function push(list) {
     const newer = kept.filter((r) => Number(r.edited_at) > at.get(r.item_id)).map((r) => r.item_id);
     for (let j = 0; j < newer.length; j += 50) {
       const got = must(await client.from("nikki_items").select("item_id, data").eq("user_id", uid).in("item_id", newer.slice(j, j + 50)));
-      if (await db.applyRemote((await openRows(got)).items, false)) await hooks.pulled();
+      if (await db.applyRemote((await openRows(got)).items, false)) {
+        await hooks.pulled();
+        if (await db.count("outbox")) schedule(); // こちらの分を残したとき（applyRemote のトピック）は、もう一度送る
+      }
     }
     set({ pending: await db.count("outbox") });
   }

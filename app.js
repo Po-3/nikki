@@ -656,11 +656,15 @@ const AGAIN = 10 * 60000;    // うまくいかなかったとき、次に試す
 const openedAt = Date.now();
 let autoBusy = false, autoTimer = 0, autoFailed = 0, autoAsked = false;
 const autoSetting = () => setting(AUTO_KEY, "");
+const MADE_KEY = "nikki-auto-made"; // この端末でAIに頼み終えた日。入れたものが何かの理由で消えても、同じ日を何度も頼まないように
+const madeDays = () => setting(MADE_KEY, "").split(" ").filter(isDateKey);
 
 /** まだトピックを決めていない、終わった日。古い順 */
 function daysToGather() {
   const today = todayKey(), since = isDateKey(autoSetting()) ? autoSetting() : addDays(today, -1);
+  const made = madeDays();
   return Array.from({ length: BACK }, (_, i) => addDays(today, i - BACK)).filter((d) => {
+    if (made.includes(d)) return false;
     const t = topics.find((x) => x.id === d);
     return d >= since && (!t || (t.later && !t.text)) && entries.some((e) => e.date === d && e.text.trim());
   });
@@ -687,6 +691,7 @@ async function autoTopics() {
   try {
     for (const key of days) {
       const line = await gistOfDay(linesOf(key), topicSamples(key), new AbortController().signal);
+      keepSetting(MADE_KEY, [...madeDays().filter((d) => d >= addDays(todayKey(), -BACK) && d !== key), key].join(" "));
       const before = topics.find((t) => t.id === key);
       if (topicDay === key || (before && !before.later) || autoSetting() === "off") continue; // 待っている間に、自分で書いた・やめた
       // 時刻は、その日の始まりにする。ほかの端末で先に書いたものがあとから届いても、自動の分が負けるように

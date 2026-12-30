@@ -237,7 +237,12 @@ export const applyRemote = (rows, first) => run(withPack([...ITEM_STORES, "outbo
     const ob = box.get(`${r.store}:${r.id}`);
     ob.onsuccess = () => {
       const mine = ob.result?.removed ? ob.result.at : cur.result?.updatedAt ?? -1;
-      if (r.at > mine || (r.at === mine && !ob.result && !r.removed)) {
+      if (r.removed && r.store === "topics" && r.at > mine && cur.result?.auto !== undefined) {
+        // 1.40 までは、トピックを空にすると「消した」という印を送っていた。自動で入れたトピックは時刻が古いので、その印に負けて消え、何度も作り直してしまう。印より新しくして残す
+        store.put({ ...cur.result, updatedAt: r.at + 1 });
+        note(tx, r.store, r.id, r.at + 1, false);
+        n++;
+      } else if (r.at > mine || (r.at === mine && !ob.result && !r.removed)) {
         const before = n;
         if (r.removed) {
           if (cur.result) {
