@@ -5,6 +5,7 @@
   --gray: var(--bg); --sun: #f3d28b; --sun-ink: #46350f; --soft: #faefd8; --soft-line: #ebd5a6; --gold-ink: #6f4f10; --soft-ink: #55504a;
   --ring: #c08a2e; --rail: #cfc7ba; --rail-dot: #8f867a; --hole: #ddd6ca; --green: #28594a; --green-soft: #e4eee9;
   --danger: #ad3527; --red-soft: #fae6e1; --bar: #38332d; --scrim: rgb(40 35 28 / .38); --shade: 0 1px 2px rgb(70 55 25 / .05), 0 3px 10px rgb(70 55 25 / .05);
+  --off-sun: #c4001d; --off-sat: #0b3fc0; --tag: var(--gold-ink); --tag-ink: #fff; --box: var(--tag); --box-ink: #fff;
   --words: 17px;
   --pad: 14px;
   --kb: 0px;
@@ -18,6 +19,7 @@
   --sun: #e3b95f; --sun-ink: #2b1f05; --soft: #3a2f1b; --soft-line: #5b4822; --gold-ink: #efcf8e; --soft-ink: #cfc6b8;
   --ring: #d7a546; --rail: #4c453c; --rail-dot: #8d8374; --hole: #3a342d; --green: #9ed3bf; --green-soft: #22372f;
   --danger: #f08d7d; --red-soft: #45241f; --bar: #4a433a; --scrim: rgb(0 0 0 / .6); --shade: none;
+  --off-sun: #ff9a94; --off-sat: #93bbff; --tag-ink: #14110c; --box: var(--soft); --box-ink: var(--gold-ink);
 }
 :root[data-size=large] { --words: 19.5px; }
 :root[data-size=xl] { --words: 22px; }
@@ -526,6 +528,23 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
 .month-view .day.face.on { z-index: 1; } /* 輪の端が、となりの日の帯に隠れないように */
 .month-view .day.face.on b { box-shadow: 0 0 0 2.5px var(--card), 0 0 0 5px var(--sun); overflow: visible; }
 
+/* 土日祝。日曜と祝日は赤、土曜は青 */
+.weekdays .k-sun { color: var(--off-sun); font-weight: 700; }
+.weekdays .k-sat { color: var(--off-sat); font-weight: 700; }
+.day.k-sun:not(.face, .on, .ranged) b { color: var(--off-sun); font-weight: 700; opacity: 1; }
+.day.k-sat:not(.face, .on, .ranged) b { color: var(--off-sat); font-weight: 700; opacity: 1; }
+.off-frame { position: absolute; z-index: 2; left: 50%; top: 50%; width: calc(var(--cell) - 8px); height: calc(var(--cell) - 8px); transform: translate(-50%, -50%); border: 2.5px solid var(--off-sun); border-radius: 12px; pointer-events: none; }
+.k-sat .off-frame { border-color: var(--off-sat); }
+.day.face .off-frame { box-shadow: 0 0 0 1px rgb(255 255 255 / .75), inset 0 0 0 1px rgb(255 255 255 / .75); } /* 写真の色に紛れないように */
+.day.ranged .off-frame { display: none; }
+.month-view .day:is(.k-sun, .k-sat):not(.face) i { transform: translateY(-3px); } /* 日記の点を、枠の内側に入れる */
+/* まとめの帯の名前 */
+.trip-name { position: absolute; z-index: 3; left: 3px; bottom: 3px; width: calc(var(--n) * 100% - 6px); height: 15px; padding: 0 6px; border-radius: 8px; background: var(--tag); color: var(--tag-ink); font-size: 10.5px; font-weight: 700; line-height: 15px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.trip-name.one { padding: 0; text-align: center; }
+.month-view .day.named:not(.face) b { margin-top: -8px; }
+.month-view .day.named:not(.face) i { visibility: hidden; }
+.month-view .day.named.face b { padding-bottom: 12px; } /* 日付が名前に隠れないように */
+
 /* 日記 */
 #timeline { padding: 16px var(--pad) 8px; }
 .entry { margin-bottom: 16px; gap: 8px; }
@@ -865,12 +884,22 @@ mark { padding: 1px 0; }
 .day-row .when { position: relative; flex: none; width: 46px; align-self: stretch; display: grid; align-content: center; justify-items: center; font-variant-numeric: tabular-nums; }
 .day-row .when b { font-size: 23px; font-weight: 600; line-height: 1.15; }
 .day-row .when small { font-size: 12px; color: var(--sub); }
-.day-row.in-trip .when { border-radius: 11px; background: var(--soft); color: var(--gold-ink); }
-.day-row.in-trip .when small { color: inherit; }
+.day-row.k-sun .when :is(b, small), .day-row .off-name { color: var(--off-sun); }
+.day-row.k-sat .when :is(b, small) { color: var(--off-sat); }
+.day-row .off-name { font-weight: 600; }
+.day-row .nth-day { font-weight: 600; color: var(--gold-ink); }
+/* まとめの日を、名前のついた1つの箱で囲む */
+.trip-box { margin: 0 -7px 8px; padding: 0 7px 7px; border-radius: 22px; background: var(--box); }
+.trip-box .day-row:last-child { margin-bottom: 0; }
+.trip-box-head { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 44px; padding: 6px 9px; color: var(--box-ink); text-align: left; }
+.trip-box-head svg { flex: none; width: 17px; height: 17px; stroke-width: 2; }
+.trip-box-head b { min-width: 0; font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.trip-box-head small { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.trip-box-head::after { content: "›"; margin-left: auto; font-size: 19px; line-height: 1; }
 .day-row .star-mark { position: absolute; top: -5px; right: -4px; font-size: 14px; font-style: normal; color: var(--ring); }
 .day-row .about { flex: 1; min-width: 0; }
 .day-row .gist { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.day-row .about small { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--sub); }
+.day-row .about small { display: block; margin-top: 3px; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.45; font-size: 12.5px; color: var(--sub); }
 .day-row > img { flex: none; width: 64px; height: 64px; border-radius: 11px; object-fit: cover; background: var(--hole); }
 
 /* ---------- 書体と行の間 ---------- */
@@ -1371,6 +1400,11 @@ dialog.settling { transition: transform .2s ease-out; }
   .month-view .day:not(.face) b { width: 28px; height: min(28px, calc(var(--cell) - 9px)); }
   .month-view .day.face b { width: calc(var(--cell) - 5px); height: calc(var(--cell) - 5px); font-size: min(15px, calc(var(--cell) - 14px)); line-height: 1; }
   .month-view .week .day::before { top: 2px; height: calc(var(--cell) - 5px); }
+  .trip-name { display: none; } /* 枠が低く、日付に重なるため */
+  .month-view .day.named:not(.face) b { margin-top: 0; }
+  .month-view .day.named:not(.face) i { visibility: visible; }
+  .month-view .day.named.face b { padding-bottom: 0; }
+  .off-frame { width: calc(var(--cell) - 3px); height: calc(var(--cell) - 3px); border-width: 2px; border-radius: 9px; }
   body.month-view:not(.month-list, :has(#composer:focus-within)) :is(#timeline, #composer, #month-make) { display: none; }
 }
 @media (orientation: landscape) and (max-height: 345px) { /* ブラウザの帯があるとき。一覧への切り替えは、縦に戻せば使える */

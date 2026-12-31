@@ -1,15 +1,15 @@
 // scripts/make-files.py が作る。手で直さない
 self.FILES = {
-  "version": "1.44.0",
+  "version": "1.45.0",
   "stores": "30e51b8e86c939d7",
   "prints": {
     "./": "79b4eadc83adbee2",
-    "./style.css": "56974ebb336d10e7",
-    "./skins.css": "b45b69745b070828",
-    "./version.js": "07ac4483d1d7df43",
-    "./app.js": "3598f52a9c64c23f",
+    "./style.css": "f244206cb6892f2f",
+    "./skins.css": "a8db715b7bc964d4",
+    "./version.js": "d27a762f971454fd",
+    "./app.js": "f7da8e31666c2c3c",
     "./db.js": "f325b5ce2804600f",
-    "./dates.js": "b8ba914fda839104",
+    "./dates.js": "2578dc593ff4c129",
     "./photos.js": "cafe82561a693d55",
     "./zoom.js": "9585da8af5b412ce",
     "./hold.js": "2add9eee9fdfe4d8",

@@ -22,7 +22,7 @@ import { shorten, weight } from "./topic.js";
 import { gist, gistOfDay, learnMemo } from "./gist.js";
 import { findTours, readTour } from "./tours.js";
 import { makeZip, readZip } from "./zip.js";
-import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
+import { WEEKDAYS, toKey, toTime, fromKey, todayKey, nowTime, addDays, weekStart, formatDate, dayNumber, dayText, dayKind, holidayOf, isDateKey, isTime, leadingTime, typedTime } from "./dates.js";
 
 const $ = (id) => document.getElementById(id);
 const DRAFT_KEY = "nikki-draft";
@@ -97,11 +97,14 @@ function dayButton(key, written, onPick, withPhoto) {
     b.classList.toggle("trip-start", !tripsOn(addDays(key, -1)).length);
     b.classList.toggle("trip-end", !tripsOn(addDays(key, 1)).length);
   }
-  b.setAttribute("aria-label", [formatDate(key), has && "日記あり", ...around.map((t) => t.title), topicOf(key) && `トピック「${topicOf(key)}」`].filter(Boolean).join(" "));
+  const kind = dayKind(key);
+  if (kind) b.classList.add(`k-${kind}`);
+  b.setAttribute("aria-label", [formatDate(key), holidayOf(key), has && "日記あり", ...around.map((t) => t.title), topicOf(key) && `トピック「${topicOf(key)}」`].filter(Boolean).join(" "));
   b.classList.toggle("future", key > todayKey());
   b.append(el("b", "", fromKey(key).getDate()), el("i"));
   const face = withPhoto && faceOf(key);
   if (face) { b.classList.add("face"); b.querySelector("b").prepend(thumbImage(face)); }
+  if (withPhoto && kind) b.append(el("span", "off-frame")); // 土日祝の枠
   if (withPhoto && topicOf(key)) b.insertAdjacentHTML("beforeend", TOPIC_MARK);
   b.addEventListener("click", () => onPick(key));
   return b;
@@ -128,8 +131,24 @@ function monthCells(key, written, onPick) {
   const first = fromKey(key);
   first.setDate(1);
   const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  return [...Array.from({ length: first.getDay() }, () => el("span")),
-    ...Array.from({ length: last }, (_, i) => dayButton(addDays(toKey(first), i), written, onPick, true))];
+  const days = Array.from({ length: last }, (_, i) => dayButton(addDays(toKey(first), i), written, onPick, true));
+  if (!ranging) nameTrips(days);
+  return [...Array.from({ length: first.getDay() }, () => el("span")), ...days];
+}
+
+/** まとめの帯に名前を入れる。週で切れるたびに入れ直す。1マスで入りきらない名前は「まとめ」「つづき」にする */
+function nameTrips(days) {
+  for (let i = 0, n; i < days.length; i += n) {
+    n = 1;
+    const key = days[i].dataset.key, trip = tripsOn(key)[0];
+    if (!trip) continue;
+    while (fromKey(key).getDay() + n < 7 && days[i + n] && tripsOn(days[i + n].dataset.key)[0] === trip) n++;
+    const name = el("span", "trip-name", n > 1 || trip.title.length <= 4 ? trip.title : trip.start === key ? "まとめ" : "つづき");
+    name.style.setProperty("--n", n);
+    name.classList.toggle("one", n === 1);
+    days[i].append(name);
+    for (const b of days.slice(i, i + n)) b.classList.add("named");
+  }
 }
 
 /** 上の日付の並び。前後の週（月）も左右に置いて、めくれるようにする */
@@ -4243,10 +4262,12 @@ function renderMonthList() {
   const byDay = Map.groupBy(entries.filter((e) => e.date.startsWith(month)).sort(inOrder), (e) => e.date);
   for (const t of topics) if (t.text && t.id.startsWith(month) && !byDay.has(t.id)) byDay.set(t.id, []); // トピックだけの日も並べる
   const days = [...byDay].sort(([a], [b]) => b.localeCompare(a));
-  $("timeline").replaceChildren(...(days.length ? days.map(([d, list]) => {
+  const shown = [];
+  let box = null, boxed = null; // いま日を入れているまとめの箱と、そのまとめ
+  for (const [d, list] of days) {
     const b = button("day-row", "", () => goToDay(d));
-    const trip = tripsOn(d)[0];
-    b.classList.toggle("in-trip", !!trip);
+    const trip = tripsOn(d)[0], kind = dayKind(d);
+    if (kind) b.classList.add(`k-${kind}`);
     const when = el("span", "when");
     when.append(el("b", "", fromKey(d).getDate()), el("small", "", WEEKDAYS[fromKey(d).getDay()]));
     if (list.some((e) => e.star)) when.append(el("i", "star-mark", "★"));
@@ -4255,12 +4276,30 @@ function renderMonthList() {
     if (topic) about.append(topicLine(topic));
     b.classList.toggle("has-topic", !!topic);
     about.append(...(gist ? [el("span", "gist", gist)] : []),
-      el("small", "", [trip && `${trip.title} ${dayNumber(trip.start, d)}日目`, amount(list)].filter(Boolean).join("・")));
+      el("small", "", amount(list)));
+    const off = holidayOf(d);
+    if (off) about.lastChild.prepend(el("span", "off-name", off), "・");
+    if (trip) about.lastChild.prepend(el("b", "nth-day", `${dayNumber(trip.start, d)}日目`), "・");
     b.append(when, about);
     const face = faceOf(d);
     if (face) b.append(thumbImage(face));
-    return b;
-  }) : [el("p", "empty", "この月の日記はありません。")]));
+    if (trip && trip !== boxed) shown.push(box = tripBox(trip));
+    boxed = trip;
+    if (trip) box.append(b); else shown.push(b);
+  }
+  $("timeline").replaceChildren(...(shown.length ? shown : [el("p", "empty", "この月の日記はありません。")]));
+}
+
+/** まとめの日を囲む箱。上の名前を押すと、まとめを開く */
+function tripBox(trip) {
+  const box = el("section", "trip-box");
+  const head = button("trip-box-head", "", () => openTrip(trip.id));
+  const short = (key) => `${fromKey(key).getMonth() + 1}/${fromKey(key).getDate()}`;
+  const days = dayNumber(trip.start, trip.end);
+  head.append($("open-trips").querySelector("svg").cloneNode(true), el("b", "", trip.title),
+    el("small", "", days > 1 ? `${short(trip.start)}〜${short(trip.end)}・${days}日間` : short(trip.start)));
+  box.append(head);
+  return box;
 }
 
 /* ---------- お気に入り ---------- */
@@ -5610,7 +5649,7 @@ document.addEventListener("visibilitychange", () => {
   if (Date.now() - checkedAt > 600000) checkUpdate().catch(() => {}); // 開き直したときにも、新しい版を調べる
 });
 
-document.querySelectorAll(".weekdays").forEach((row) => row.append(...WEEKDAYS.map((w) => el("span", "", w))));
+document.querySelectorAll(".weekdays").forEach((row) => row.append(...WEEKDAYS.map((w, i) => el("span", ["k-sun", , , , , , "k-sat"][i] ?? "", w))));
 $("version").textContent = `にっき ${self.APP_VERSION}`;
 tellUpdated();
 try {

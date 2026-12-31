@@ -63,3 +63,62 @@ export const dayNumber = (start, key) => {
   const utc = (k) => { const d = fromKey(k); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
   return (utc(key) - utc(start)) / 86400000 + 1;
 };
+
+/* ---------- 祝日 ---------- */
+
+const nthMonday = (y, m, n) => 1 + ((8 - new Date(y, m - 1, 1).getDay()) % 7) + (n - 1) * 7;
+const equinox = (y, base) => Math.floor(base + 0.242194 * (y - 1980) - Math.floor((y - 1980) / 4)); // 1980〜2099年に使える式
+
+/** その年の祝日 { 日付: 名前 }。2000年からの決まりで出す（法律が変わったら、ここを直す） */
+function holidaysIn(y) {
+  const out = {};
+  const add = (m, d, name) => { out[`${y}-${pad(m)}-${pad(d)}`] = name; };
+  add(1, 1, "元日");
+  add(1, nthMonday(y, 1, 2), "成人の日");
+  add(2, 11, "建国記念の日");
+  if (y >= 2020) add(2, 23, "天皇誕生日");
+  add(3, equinox(y, 20.8431), "春分の日");
+  add(4, 29, y >= 2007 ? "昭和の日" : "みどりの日");
+  if (y === 2019) add(5, 1, "即位の日");
+  add(5, 3, "憲法記念日");
+  if (y >= 2007) add(5, 4, "みどりの日");
+  add(5, 5, "こどもの日");
+  const games = { 2020: [23, 24, 10], 2021: [22, 23, 8] }[y]; // 東京オリンピックで動いた年の、海の日・スポーツの日・山の日
+  add(7, games ? games[0] : y >= 2003 ? nthMonday(y, 7, 3) : 20, "海の日");
+  if (y >= 2016) add(8, games ? games[2] : 11, "山の日");
+  add(9, y >= 2003 ? nthMonday(y, 9, 3) : 15, "敬老の日");
+  add(9, equinox(y, 23.2488), "秋分の日");
+  if (games) add(7, games[1], "スポーツの日");
+  else add(10, nthMonday(y, 10, 2), y >= 2020 ? "スポーツの日" : "体育の日");
+  if (y === 2019) add(10, 22, "即位礼の日");
+  add(11, 3, "文化の日");
+  add(11, 23, "勤労感謝の日");
+  if (y <= 2018) add(12, 23, "天皇誕生日");
+  const named = Object.keys(out);
+  for (const key of named) { // 日曜に重なったら、次の祝日でない日が休みになる
+    if (fromKey(key).getDay()) continue;
+    let next = addDays(key, 1);
+    while (named.includes(next)) next = addDays(next, 1);
+    out[next] = "振替休日";
+  }
+  for (const key of named) { // 祝日にはさまれた日も休みになる
+    const between = addDays(key, 1);
+    if (!out[between] && fromKey(between).getDay() && named.includes(addDays(key, 2))) out[between] = "国民の休日";
+  }
+  return out;
+}
+
+const holidayYears = new Map();
+/** 祝日の名前。祝日でなければ undefined */
+export function holidayOf(key) {
+  const y = Number(key.slice(0, 4));
+  if (y < 2000 || y > 2099) return undefined;
+  if (!holidayYears.has(y)) holidayYears.set(y, holidaysIn(y));
+  return holidayYears.get(y)[key];
+}
+
+/** 色分けに使う種類。日曜と祝日は "sun"、土曜は "sat"、ほかは "" */
+export const dayKind = (key) => {
+  const w = fromKey(key).getDay();
+  return !w || holidayOf(key) ? "sun" : w === 6 ? "sat" : "";
+};
