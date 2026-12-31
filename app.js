@@ -334,10 +334,10 @@ function pastCard(big) {
   const [title, day] = found;
   const list = entries.filter((e) => e.date === day).sort(inOrder);
   const photo = faceOf(day);
-  const main = list.find((e) => e.photos.includes(photo) && e.text) ?? list.find((e) => e.text && !e.text.includes(POOP)) ?? list.find((e) => e.text);
+  const line = topicOf(day) || brief((list.find((e) => e.photos.includes(photo) && e.text) ?? tellingFirst(list)[0])?.text ?? "");
   const card = button("past-card" + (big ? " big" : ""), "", () => select(day));
   const about = el("div");
-  about.append(el("small", "", `${title}・${big ? formatDate(day) : `日記${list.length}件`}`), el("p", "", main ? brief(main.text) : `写真${photoCount(list)}枚`));
+  about.append(el("small", "", `${title}・${big ? formatDate(day) : `日記${list.length}件`}`), el("p", "", line || `写真${photoCount(list)}枚`));
   if (big && list.length > 1) about.append(el("small", "more", `ほか${list.length - 1}件を読む`));
   if (photo) card.append(thumbImage(photo));
   card.append(about);
@@ -638,7 +638,7 @@ onHold("#timeline .entry .words", (words) => {
   if (!entry || picking || gathering) return;
   let agreed = false;
   try { agreed = !!localStorage.getItem(GIST_KEY); } catch { /* 毎回聞く */ }
-  if (agreed || !gistReady()) { gatherTopic(entry); return; }
+  if (agreed || maySend() || !gistReady()) { gatherTopic(entry); return; } // 1日分を送ってよいと答えた端末では、1件の分を聞き直さない
   gistEntry = entry.id;
   $("gist-ask").showModal();
 }, { except: ".photos, a", touch: true });
@@ -649,12 +649,13 @@ $("gist-yes").addEventListener("click", () => {
   if (entry && !gathering) gatherTopic(entry);
 });
 
-/* 日付が変わったら、前の日のトピックを自動で入れる。使うと決めた端末だけ（nikki-auto-topic に、使い始めの日を残す。使わないなら "off"） */
+/* 日付が変わったら、前の日のトピックを自動で入れる。聞かずに、知らせも出さずに入れ、変えたいときは押して直してもらう（2026-12-31 本人の希望）。
+   nikki-auto-topic に、使い始めの日を残す。設定で切った端末は "off" */
 const AUTO_KEY = "nikki-auto-topic";
 const BACK = 7;              // しばらく開かなかったときに、さかのぼる日数
 const AGAIN = 10 * 60000;    // うまくいかなかったとき、次に試すまで
 const openedAt = Date.now();
-let autoBusy = false, autoTimer = 0, autoFailed = 0, autoAsked = false;
+let autoBusy = false, autoTimer = 0, autoFailed = 0;
 const autoSetting = () => setting(AUTO_KEY, "");
 const MADE_KEY = "nikki-auto-made"; // この端末でAIに頼み終えた日。入れたものが何かの理由で消えても、同じ日を何度も頼まないように
 const madeDays = () => setting(MADE_KEY, "").split(" ").filter(isDateKey);
@@ -683,11 +684,11 @@ function topicSamples(key) {
 async function autoTopics() {
   // ほかの端末で書いた分や、もう入れてあるトピックが届いてから（今日になってから、同期が1回済むのを待つ）
   if (autoBusy || gathering || topicDay || document.hidden || autoSetting() === "off" || !gistReady() || syncState.okAt < Math.max(openedAt, +fromKey(todayKey())) || Date.now() - autoFailed < AGAIN) return;
+  if (!autoSetting()) { keepSetting(AUTO_KEY, addDays(todayKey(), -1)); renderAuto(); } // はじめての端末では、昨日の分から
   const days = daysToGather();
   if (!days.length) return;
-  if (!autoSetting()) { if (!autoAsked && !usingDraft() && !document.querySelector("dialog[open]")) askAuto(); return; } // 書いている途中には聞かない
   autoBusy = true;
-  const made = [];
+  let made = false;
   try {
     for (const key of days) {
       const line = await gistOfDay(linesOf(key), topicSamples(key), new AbortController().signal);
@@ -698,39 +699,33 @@ async function autoTopics() {
       const next = { id: key, text: line, auto: line, updatedAt: Math.max(+fromKey(key), (before?.updatedAt ?? 0) + 1) };
       if (!(await attempt(() => db.put("topics", next)))) break;
       topics = merge(topics, [next]);
-      if (line) made.push(next);
+      if (line) made = true;
     }
   } catch (e) { console.error(e); autoFailed = Date.now(); }
   autoBusy = false;
-  if (!made.length) return;
+  if (!made) return;
   if (topicDay) renderTopic(); else refresh();
-  if (usingDraft()) return; // 書いている間は、知らせで隠さない
-  const { id, text } = made.at(-1), name = id === addDays(todayKey(), -1) ? "昨日" : dayText(id);
-  toast(`${name}のトピックを入れました「${text}」`, "決定", undefined, ["なしにする", () => saveTopic(id, "")], ["直す", () => editTopic(id)]); // もう保存してあるので、「決定」は閉じるだけ
 }
 setInterval(() => autoTopics().catch(console.error), 60000); // 開いたまま日付が変わったときや、書き終わるのを待っていたとき
 const autoSoon = () => { clearTimeout(autoTimer); autoTimer = setTimeout(() => autoTopics().catch(console.error), 1500); };
 
-function askAuto() {
-  autoAsked = true;
-  $("auto-ask").showModal();
-}
 function setAuto(value) {
   keepSetting(AUTO_KEY, value);
   autoFailed = 0;
-  $("auto-ask").close();
   renderAuto();
   if (value !== "off") autoSoon();
 }
-const renderAuto = () => { $("auto-brief").textContent = isDateKey(autoSetting()) ? "自動で入れます（AIへ送ります）" : "自動では入れません"; };
-$("auto-yes").addEventListener("click", () => setAuto(isDateKey(autoSetting()) ? autoSetting() : addDays(todayKey(), -1)));
-$("auto-no").addEventListener("click", () => setAuto("off"));
-$("open-auto").addEventListener("click", askAuto);
+function renderAuto() {
+  const on = autoSetting() !== "off";
+  $("auto-on").checked = on;
+  $("memo-brief").textContent = on ? "前の日の分を、AIが自動で入れます" : "自動では入れません";
+}
+$("auto-on").addEventListener("change", (e) => setAuto(e.target.checked ? addDays(todayKey(), -1) : "off"));
 renderAuto();
 
 /* 上のトピックを押したとき。過去の日で空なら、その日の日記をまとめて入れる。入っていれば直す。今日の分は、日付が変わると自動で入るので、押したら自分で書く */
-const DAY_KEY = "nikki-day-gist"; // 1日分を送ってよいか（"1"／"off"）。「前の日のトピック」を使う端末では聞かない
-const maySend = () => isDateKey(autoSetting()) || setting(DAY_KEY, "") === "1";
+const DAY_KEY = "nikki-day-gist"; // 1日分を送ってよいか（"1"／"off"）。前の日のトピックを自動で入れる端末では聞かない
+const maySend = () => autoSetting() !== "off" || setting(DAY_KEY, "") === "1";
 let askedBy = "";                 // 送ってよいか聞いたあと、続けてすること（"remake"）
 let tapStop = null;               // まとめている途中の、やめるための手がかり
 function tapTopic(key) {
@@ -816,7 +811,6 @@ const learnSoon = () => { renderMemo(); clearTimeout(learnTimer); learnTimer = s
 setInterval(() => learn().catch(console.error), 60000); // 圏外で直した分は、つながってから
 function renderMemo() {
   const memo = memoOf()?.memo, fixed = fixedDays().length, left = LEARN_AFTER - newlyFixed();
-  $("memo-brief").textContent = learning ? "学んでいます…" : memo ? "直した内容から学んだメモを使っています" : left > 0 ? `あと${left}回直すと、好みを学びます` : "まだありません";
   $("memo-state").textContent = !fixed ? "まだ、直したトピックがありません。" : `直した・自分で決めたトピック：${fixed}日分${memo && left > 0 ? `（あと${left}回直すと、新しくします）` : ""}`;
   $("memo-learn").disabled = learning || !fixed || !gistReady();
   $("memo-learn").textContent = learning ? "学んでいます…" : "いまの分から学ぶ";
@@ -856,7 +850,7 @@ function showDayPop(day) {
   else {
     const write = button("", `${topicName(key)}を書く`, () => editTopic(key));
     write.textContent = "＋ トピックを書く";
-    pop.append(el("p", "", textsOf(list)[0] ?? (list.length ? `写真${photoCount(list)}枚` : key > todayKey() ? "これからの日です" : "この日の日記はありません")), write);
+    pop.append(el("p", "", headlineOf(key, list) || (list.length ? `写真${photoCount(list)}枚` : key > todayKey() ? "これからの日です" : "この日の日記はありません")), write);
   }
   day.classList.add("held");
   pop.showPopover();
@@ -1999,6 +1993,7 @@ function openEditor(entry, fresh = false) {
   $("edit-date").value = entry.date;
   $("edit-time").value = timeOf(entry);
   $("edit-sent").textContent = `${formatDate(toKey(new Date(entry.createdAt)))} ${toTime(new Date(entry.createdAt))} に送信`;
+  $("edit-sent").hidden = toKey(new Date(entry.createdAt)) === entry.date && toTime(new Date(entry.createdAt)) === timeOf(entry); // 上の日付・時刻と同じなら、くり返さない
   editWritten = leadingTime(entry.text);
   $("edit-text").value = entry.text;
   editPhotos.set(entry.photos);
@@ -3430,7 +3425,7 @@ function renderSpotFilters(all) {
   $("spot-area").replaceChildren(option("", "都道府県"), ...PREFS.filter((p) => areas.has(p)).map((p) => option(p, `${p} ${areas.get(p).length}`)));
   $("spot-area").value = spotArea;
   $("spot-area").parentElement.classList.toggle("on", !!spotArea);
-  $("spot-kinds").replaceChildren(...[["", "すべて"], ...Object.entries(SPOT_KINDS)].map(([is, label]) => {
+  $("spot-kinds").replaceChildren(...[["", "すべて"], ...Object.entries(SPOT_KINDS).filter(([is]) => is === spotKind || there.some(({ s }) => kindOf(s) === is))].map(([is, label]) => {
     const b = button("", "", () => { spotKind = is; renderSpots(); });
     b.append(label, el("small", "", there.filter(({ s }) => !is || kindOf(s) === is).length));
     b.setAttribute("aria-pressed", spotKind === is);
@@ -3482,7 +3477,8 @@ function renderSpot() {
   $("spot-auto").hidden = !spot.auto;
   const fact = (label, value, note) => {
     const box = el("div");
-    const dd = el("dd", "", value);
+    const dd = el("dd");
+    dd.append(...value.split(/(?<=年)/).flatMap((s, i) => (i ? [el("wbr"), s] : [s]))); // 幅が足りないときは、「年」のあとで折り返す
     if (note) dd.append(el("small", "", note));
     box.append(el("dt", "", label), dd);
     return box;
@@ -3647,6 +3643,12 @@ for (const which of TABS) {
 /** その日の文。💩の記録は、その日の見出しにならないように、うしろへ回す */
 const textsOf = (list) => [...list.filter((e) => !e.text.includes(POOP)), ...list.filter((e) => e.text.includes(POOP))].map((e) => brief(e.text)).filter(Boolean);
 
+/* 1日を1行で表すとき。トピックがあればそれを、無ければ出来事らしい文を出す。「起きた」「夕飯」のように毎日書くこと・💩・金額ばかりの文は後ろにする */
+const ROUTINE = /^(?:就寝|目覚め|(?:朝|昼|夕|晩|夜)(?:食|飯)|テレビ見|歯みがき|歯磨き)/;
+const telling = (text) => weight(text) - (ROUTINE.test(text) ? 1 : 0) + Math.min(text.length, 30) / 40; // 同じくらいなら、くわしく書いた文
+const tellingFirst = (list) => list.filter((e) => e.text).map((e) => [e, telling(brief(e.text).replace(/^\d{1,2}[:：]\d{2}\s*/, ""))]).sort((a, b) => b[1] - a[1]).map(([e]) => e);
+const headlineOf = (day, list) => topicOf(day) || brief(tellingFirst(list)[0]?.text ?? "");
+
 /** 「今日と同じ日」。何年分かあるときは、年ごとの札を横に並べる */
 const monthDay = (key) => dayText(key).replace(/\(.*/, ""); // 「12月27日」
 function yearStrip(days) {
@@ -3660,14 +3662,20 @@ function yearStrip(days) {
     const list = entries.filter((e) => e.date === d).sort(inOrder);
     const b = button("", `${formatDate(d)} ${amount(list)}`, () => openSameDay(selected, d));
     const pic = el("span", "pic"), face = faceOf(d);
-    pic.append(face ? thumbImage(face) : el("q", "", textsOf(list)[0]));
-    b.append(pic, el("strong", "", `${d.slice(0, 4)}年`), el("small", "", face ? textsOf(list)[0] ?? "" : `日記${list.length}件`));
+    pic.append(face ? thumbImage(face) : el("q", "", headlineOf(d, list)));
+    b.append(pic, el("strong", "", `${d.slice(0, 4)}年`), el("small", "", face ? headlineOf(d, list) : `日記${list.length}件`));
     return b;
   }));
   box.append(head, row);
   return box;
 }
 
+/** まとめの名前。near の中に同じ名前がほかにもあるときだけ、いつのものかを添える */
+function tripName(t, near = trips) {
+  const name = el("span", "", t.title), [y, m] = t.start.split("-").map(Number);
+  if (near.some((x) => x.id !== t.id && x.title === t.title)) name.append(el("small", "since", `${near === trips ? `${y}年` : ""}${m}月`));
+  return name;
+}
 let sameDay = ""; // 「12-27」のような月日
 function renderSameDay() {
   const thisYear = Number(todayKey().slice(0, 4));
@@ -3685,7 +3693,9 @@ function renderSameDay() {
     box.append(head);
     const face = faceOf(d);
     if (face) box.append(thumbImage(face));
-    const texts = list.filter((e) => e.text).slice(0, 3);
+    const topic = topicOf(d);
+    if (topic) box.append(topicLine(topic));
+    const texts = tellingFirst(list).filter((e) => brief(e.text) !== topic).slice(0, topic ? 2 : 3).sort(inOrder); // トピックと同じ文は、くり返さない
     box.append(...texts.map((e) => { const p = el("p"); p.append(el("small", "", timeOf(e)), el("span", "", brief(e.text))); return p; }));
     const rest = list.length - texts.length;
     if (rest) box.append(el("small", "more", texts.length ? `ほか${rest}件` : amount(list)));
@@ -3922,7 +3932,11 @@ function spentTabs() {
   const tabs = el("div", "spans");
   for (const [span, name] of Object.entries(SPENT_SPANS)) {
     const b = button("", `${name}ごとの出費`, () => { spentSpan = span; renderCopying(); showPart(".money"); $("copying-text").querySelector(".money [aria-pressed=true]")?.focus({ preventScroll: true }); });
-    b.textContent = name;
+    const [from, to] = poopDays(span, copyDay);
+    let yen = 0;
+    for (let d = from; d <= to && d <= todayKey(); d = addDays(d, 1)) yen += yenSum(spentOn(d).filter((r) => !r.out));
+    b.setAttribute("aria-label", `${name}ごとの出費 ${yenText(yen)}`);
+    b.append(el("span", "", name), el("b", "", yen < 1e5 ? yenText(yen) : `約${Math.round(yen / 1e4).toLocaleString("ja-JP")}万円`)); // 幅に収まるように、10万円からは丸める
     b.setAttribute("aria-pressed", String(span === spentSpan));
     tabs.append(b);
   }
@@ -4419,7 +4433,7 @@ function renderYearPage() {
   const place = ({ s, now }, count) => { const b = button("place", "", () => openSpot(s.id)); b.append(s.name); if (count) b.append(el("small", "", `${now}回`)); return b; };
   chips("よく行った所", visits.toSorted((a, b) => b.now - a.now).filter((x) => x.now > 1).slice(0, 5).map((x) => place(x, true)));
   chips("はじめて行った所", visits.filter((x) => x.first.startsWith(y)).sort((a, b) => a.first.localeCompare(b.first)).slice(-8).map((x) => place(x)));
-  chips("この年のまとめ", tripsIn.map((t) => { const b = button("trip", "", () => openTrip(t.id)); b.textContent = t.title; return b; }));
+  chips("この年のまとめ", tripsIn.map((t) => { const b = button("trip", "", () => openTrip(t.id)); b.append(tripName(t, tripsIn)); return b; }));
   const stars = [...Map.groupBy(list.filter((e) => e.star), (e) => e.date)];
   if (stars.length) {
     const box = el("div", "days year-stars");
@@ -4677,7 +4691,7 @@ function renderSearchStart() {
   };
   const today = todayKey();
   const often = spots.map((s) => [s.name, visitsOf(s).length]).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name]) => name);
-  const names = [...trips].sort((a, b) => b.start.localeCompare(a.start)).slice(0, 4).map((t) => t.title);
+  const names = [...new Set([...trips].sort((a, b) => b.start.localeCompare(a.start)).map((t) => t.title))].slice(0, 4); // 押すと名前で探すので、同じ名前は1つ
   const [y, m, d] = today.split("-").map(Number), before = recentWords();
   const examples = [`${m}/${d}`, `${y - 1}年${m}月`, ...recentPrefs().filter((p) => !before.includes(p)).slice(0, innerWidth < 380 ? 1 : 2)]; // 1行に収まる分だけ
   $("results").replaceChildren(...group("前に探したことば", before, "word"), ...group("日付や県名でも探せます", examples, "word"), ...group("よく行く所", often, "place"), ...group("最近のまとめ", names, "trip"));
@@ -4839,7 +4853,7 @@ function renderSearch() {
   };
   let month;
   const jump = el("div", "chips");
-  jump.append(...foundTrips.map((t) => { const b = button("trip", "", () => { keepWord(); openTrip(t.id); }); b.textContent = t.title; return b; }),
+  jump.append(...foundTrips.map((t) => { const b = button("trip", "", () => { keepWord(); openTrip(t.id); }); b.append(tripName(t)); return b; }),
     ...foundSpots.map((s) => { const b = button("place", "", () => { keepWord(); openSpot(s.id); }); b.append(s.name, el("small", "", `${visitsOf(s).length}回`)); return b; }));
   const rows = (list) => list.flatMap((e) => {
     const onDay = days.length && days.some(([, on]) => on(e.date));
@@ -5122,7 +5136,7 @@ startStorageUi(toast);
 /* ---------- 控え（日記と写真を1つの ZIP にする） ---------- */
 
 const BACKUP_KEY = "nikki-last-backup";
-const countText = (e, t, s) => `日記${e.length}件・写真${e.reduce((n, x) => n + x.photos.length, 0)}枚・まとめ${t.length}件・スポット${s.length}件`;
+const countText = (e, t, s) => `日記${e.length.toLocaleString("ja-JP")}件・写真${e.reduce((n, x) => n + x.photos.length, 0).toLocaleString("ja-JP")}枚・まとめ${t.length}件・スポット${s.length}件`;
 
 /** 新旧の端末で見比べられるように、今の件数を出す */
 function renderBackupState() {

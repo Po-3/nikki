@@ -110,6 +110,7 @@ header { background: var(--card); padding-top: env(safe-area-inset-top); }
 
 .lay-chat .day-head { width: max-content; margin: 0 auto 14px; padding: 6px 16px; border-radius: 16px; background: var(--fill); color: var(--sub); font-size: 14px; }
 .lay-chat .day-head b { color: inherit; font-weight: 400; }
+body:not(.month-view) #timeline.lay-chat .day-head { display: none; } /* すぐ上の見出しと同じ日付なので、1日だけの画面では出さない */
 .lay-chat .entry { flex-direction: row-reverse; justify-content: flex-end; align-items: flex-end; gap: 8px; }
 .lay-chat .entry .words { border-radius: 18px 18px 18px 5px; padding: 9px 15px; }
 
@@ -255,7 +256,7 @@ h3.year + .shared { border-top: 0; }
 .trip-row.spot { display: flex; align-items: center; gap: 12px; }
 .trip-row.spot div { flex: 1; min-width: 0; }
 .trip-row.spot b { font-weight: 400; color: var(--green); white-space: nowrap; }
-#spot-facts { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; padding: 4px 0 14px; }
+#spot-facts { display: grid; grid-template-columns: .8fr 1.1fr 1.1fr; text-align: center; padding: 4px 0 14px; }
 #spot-facts dt { font-size: 12px; color: var(--sub); }
 #spot-facts dd { margin: 2px 0 0; font-size: 15px; }
 #spot-facts dd small { display: block; font-size: 12px; color: var(--sub); }
@@ -317,8 +318,8 @@ mark { background: var(--sun); color: var(--sun-ink); border-radius: 3px; }
 .rescue { flex: 0 0 100%; min-width: 0; display: flex; align-items: center; gap: 4px; padding-left: 14px; border-radius: 12px; background: var(--soft); color: var(--gold-ink); font-size: 14px; }
 .rescue span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rescue button { flex: none; min-height: 44px; padding: 0 10px; text-decoration: underline; text-underline-offset: 3px; }
-#resume p, #gist-ask p, #auto-ask p, #day-ask p { white-space: pre-line; padding: 8px 2px 14px; color: var(--sub); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
-#resume h2, #gist-ask h2, #auto-ask h2, #day-ask h2 { font-size: 17px; font-weight: 400; outline: none; }
+#resume p, #gist-ask p, #day-ask p { white-space: pre-line; padding: 8px 2px 14px; color: var(--sub); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+#resume h2, #gist-ask h2, #day-ask h2 { font-size: 17px; font-weight: 400; outline: none; }
 #draft-when button { min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--fill); color: var(--sub); }
 #draft::placeholder { color: var(--sub); }
 #send { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--sun); color: var(--sun-ink); }
@@ -363,6 +364,8 @@ dialog::backdrop { background: var(--scrim); }
 .menu-row > span { flex: 1; min-width: 0; }
 .menu-row small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--sub); }
 .menu-row small.alert { color: var(--danger); }
+.menu-part { padding: 20px 6px 4px; font-size: 13px; font-weight: 600; color: var(--sub); }
+.menu-part:first-child { padding-top: 8px; }
 .menu-row .go { width: 20px; height: 20px; }
 #sync-page .backup, #backup-page .backup, #storage-page .backup, #typo-page .backup, #memo-page .backup { padding-top: 6px; }
 #memo-text { display: block; width: 100%; margin: 4px 0 8px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--fill); font-size: 16px; line-height: 1.65; resize: none; field-sizing: content; min-height: 180px; max-height: 50dvh; }
@@ -385,6 +388,8 @@ dialog::backdrop { background: var(--scrim); }
 .backup input:not([type=checkbox]) { width: 100%; height: 44px; border: 0; border-radius: 12px; background: var(--fill); padding: 0 12px; font-size: 16px; color: var(--ink); -webkit-appearance: none; appearance: none; }
 .backup .check { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink); }
 .backup .check input { flex: none; width: 22px; height: 22px; accent-color: var(--ring); }
+#memo-page .check { align-items: flex-start; padding: 6px 0 4px; font-size: 17px; line-height: 1.45; }
+#memo-page .check small { display: block; margin-top: 3px; font-size: 13px; line-height: 1.5; text-align: left; color: var(--sub); }
 .backup .plain { flex: 1; color: var(--sub); text-decoration: underline; text-underline-offset: 3px; }
 .backup .plain.danger, .backup .warn, .backup #sync-error { color: var(--danger); }
 .backup #sync-state { color: var(--ink); white-space: pre-line; }
@@ -620,10 +625,18 @@ header { background: var(--card); box-shadow: 0 1px 0 var(--line); position: rel
   #draft-when.two :is(label, #when-now) { padding: 0 6px; }
 }
 @media (pointer: coarse) { #composer:has(#draft:focus) #draft-hide { display: grid; } }
+/* iPhone と iPad は、キーボードの上の「✓」で閉じられる。閉じるボタンの代わりに近くの場所を置いて、書く欄を広く使う。幅は同じなので、ほかのボタンは動かない */
+@supports (-webkit-touch-callout: none) { @media (pointer: coarse) {
+  .writing #draft { padding-right: 52px; }
+  #composer:has(#draft:focus) #draft-hide { display: none; }
+  #composer.writing #add-place { order: 6; align-self: center; margin: 0 0 0 -4px; }
+  #composer.writing #add-place + #draft-star { margin-left: -52px; }
+} }
 
 /* ちょっとした選ぶ所 */
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 8px 14px; }
 .chips.wrap { flex-wrap: wrap; overflow: visible; padding: 2px 14px 10px; }
+.trip > span > .since { margin-left: 6px; font-size: .85em; }
 .chips button { flex: none; min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--fill); font-size: 14px; white-space: nowrap; }
 .chips [aria-pressed=true] { background: var(--sun); color: var(--sun-ink); font-weight: 600; }
 .chips .place { background: var(--green-soft); color: var(--green); }
@@ -738,7 +751,7 @@ mark { padding: 1px 0; }
 .trip-row.spot b { color: var(--ink); font-variant-numeric: tabular-nums; }
 #spot-facts { margin: 4px 0 12px; padding: 14px 0; border-radius: 16px; background: var(--fill); }
 #spot-facts dt { font-size: 13px; }
-#spot-facts dd { font-size: 17px; font-weight: 600; }
+#spot-facts dd { font-size: 16px; font-weight: 600; word-break: keep-all; }
 #spot-facts dd small { font-weight: 400; }
 #spot:not(.counting) :is(.count-toggle, #spot-count-done) { display: none; }
 #spot .count-toggle { margin-top: -10px; }
@@ -877,7 +890,7 @@ mark { padding: 1px 0; }
 /* ---------- お気に入り ---------- */
 .star svg { width: 24px; height: 24px; }
 .star[aria-pressed=true] svg, #tab-stars[aria-pressed=true] svg { fill: var(--star, var(--sun)); stroke: var(--ring); }
-.editor-head { display: flex; align-items: center; justify-content: space-between; margin: -6px 0 6px; }
+.editor-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 4px; }
 .editor-head h2#editor-title { padding: 0 2px; }
 #edit-star { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 10px; border-radius: 22px; background: var(--fill); font-size: 14px; }
 #edit-star[aria-pressed=true] { background: var(--soft); color: var(--gold-ink); }
@@ -1234,8 +1247,11 @@ body:not(.month-view) #timeline::before { content: ""; flex: none; height: var(-
 
 /* 出費：日・週・月・年 */
 .money .spans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; padding: 3px; border-radius: 12px; background: var(--fill); }
-#copying-text .money .spans button { min-height: 44px; border-radius: 9px; background: none; color: var(--ink); font-size: 15px; text-align: center; }
-#copying-text .money .spans [aria-pressed=true] { background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .12); font-weight: 700; }
+#copying-text .money .spans button { min-height: 56px; padding: 4px 0; border-radius: 9px; background: none; color: var(--ink); text-align: center; }
+.money .spans span { display: block; font-size: 13px; font-weight: 400; line-height: 1.3; color: var(--sub); }
+:is(.poop, .money) .spans [aria-pressed=true] span { color: inherit; } /* 選んでいる所は地が明るくなるので、字を薄くしない */
+.money .spans b { display: block; font-size: 14.5px; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#copying-text .money .spans [aria-pressed=true] { background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 :root[data-theme=dark] #copying-text .money .spans [aria-pressed=true] { background: color-mix(in srgb, var(--fill), #fff 16%); }
 .money .span-head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; }
 .money .span-head h3 { justify-content: center; text-align: center; }
@@ -1437,6 +1453,7 @@ svg.mark { flex: none; width: 15px; height: 15px; fill: var(--ring); stroke: non
 .day-row.has-topic .gist { -webkit-line-clamp: 1; font-size: 14px; color: var(--sub); }
 #copying-text > .topic-top { margin-bottom: 12px; padding: 11px 15px 13px; border-radius: 14px; background: var(--soft); text-indent: 0; }
 #copying-text > .topic-top small { min-width: 0; margin: 0 0 2px; font-size: 12.5px; text-align: left; }
+.same .topic-line { margin: 4px 0 2px; }
 #copying-text > .topic-top .topic-line { font-size: 1.08em; }
 .tag.topic { background: var(--soft); color: var(--gold-ink); }
 #day-pop { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(300px, calc(100vw - 20px)); padding: 11px 15px 13px; border: 0; border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 10px 32px rgb(40 30 12 / .28); overflow: visible; }
